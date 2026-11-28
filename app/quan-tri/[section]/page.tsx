@@ -5,11 +5,10 @@ import { ArrowLeft } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { ApiButton, ApiForm } from "@/components/api-form";
 import { AddMemberBox } from "@/components/add-member-box";
-import { CloseDetailsButton, DetailsAutoClose } from "@/components/details-auto-close";
 import { EmptyState } from "@/components/empty-state";
 import { ImportWizard } from "@/components/import-wizard";
 import { GradeImport } from "@/components/grade-import";
-import { MemberAvatarUpload } from "@/components/member-avatar-upload";
+import { MemberEditModal } from "@/components/member-edit-modal";
 import { PageHead } from "@/components/page-head";
 import { BatchAvatarImport } from "@/components/batch-avatar-import";
 import { AnnouncementComposer } from "@/components/announcement-composer";
@@ -81,7 +80,6 @@ async function Members() {
   const admin = await requireRole("ADMIN");
   const data = await listMembers({ page: 1, pageSize: 100 }, admin);
   return <div className="stack" style={{ gap: 20 }}>
-    <DetailsAutoClose/>
     <AddMemberBox/>
     <BatchAvatarImport/>
     <section className="card excel-guide">
@@ -134,19 +132,7 @@ async function Members() {
           <td>{m.gender ?? (m.fullName.includes("Vy") || m.fullName.includes("Thy") ? "Nữ" : "Nam")}</td>
           <td>{m.positions.length ? <div className="position-chips">{m.positions.map((p) => <span className="badge" key={p.id}>{p.title}</span>)}</div> : <span className="meta">Thành viên</span>}</td>
           <td>{"hasAccount" in m && m.hasAccount ? "Có" : "Chưa có"}</td>
-          <td><details className="member-editor"><summary className="btn btn-sm">Chỉnh sửa</summary><div className="member-editor-panel stack">
-            <div style={{ display: "flex", justifyContent: "flex-end" }}><CloseDetailsButton label="✕ Đóng"/></div>
-            <div><h3>Ảnh đại diện</h3><p className="meta">PNG hoặc JPEG, tối đa 5 MB.</p><MemberAvatarUpload memberId={m.id}/></div>
-            <div><h3>Thông tin thành viên</h3><ApiForm url={`/api/members/${m.id}`} method="PATCH" resetOnSuccess={false} closeDetailsOnSuccess submit="Lưu thay đổi" fields={[
-              { name: "fullName", label: "Họ và tên", required: true, defaultValue: m.fullName }, { name: "studentCode", label: "Mã sinh viên", defaultValue: m.studentCode ?? "" }, { name: "gender", label: "Giới tính", type: "select", defaultValue: m.gender ?? (m.fullName.includes("Vy") || m.fullName.includes("Thy") ? "Nữ" : "Nam"), options: [{ value: "Nam", label: "Nam" }, { value: "Nữ", label: "Nữ" }] }, { name: "publicEmail", label: "Email công khai", type: "email", defaultValue: m.publicEmail ?? "" }, { name: "publicPhone", label: "Điện thoại công khai", defaultValue: m.publicPhone ?? "" }, { name: "bio", label: "Giới thiệu", type: "textarea", defaultValue: m.bio ?? "" }, { name: "birthDate", label: "Ngày sinh (dd/mm/yyyy)", defaultValue: m.birthDate ?? "" }, { name: "residence", label: "Trạng thái cư trú", defaultValue: m.residence ?? "" }]}/></div>
-            <div><h3>Điểm chuyên cần & khen thưởng (admin nhập)</h3><ApiForm url={`/api/members/${m.id}`} method="PATCH" resetOnSuccess={false} closeDetailsOnSuccess submit="Lưu điểm" fields={[
-              { name: "attendanceScore", label: "Điểm chuyên cần (0–10)", defaultValue: m.attendanceScore?.toString() ?? "" }, { name: "rewardScore", label: "Điểm khen thưởng (0–10)", defaultValue: m.rewardScore?.toString() ?? "" }]}/></div>
-            <div><h3>Phân công ban cán sự</h3><ApiForm url="/api/positions" closeDetailsOnSuccess submit="Gán chức vụ" fields={[
-              { name: "memberId", label: "", type: "hidden", defaultValue: m.id }, { name: "title", label: "Chức vụ", type: "select", required: true, options: POSITION_OPTIONS }, { name: "duties", label: "Nhiệm vụ", type: "textarea" }, { name: "publicEmail", label: "Email liên hệ chức vụ", type: "email", defaultValue: m.publicEmail ?? "" }]}/>
-              {m.positions.length > 0 && <div className="position-remove-list">{m.positions.map((p) => <div key={p.id}><span>{p.title}</span><ApiButton url={`/api/positions/${p.id}`} method="DELETE" label="Gỡ" danger confirm={`Gỡ chức vụ ${p.title}?`}/></div>)}</div>}
-            </div>
-            <div className="danger-zone"><ApiButton url={`/api/members/${m.id}`} method="DELETE" label="Xóa thành viên" danger confirm={`Xóa thành viên ${m.fullName}? Không thể hoàn tác.`}/></div>
-          </div></details></td>
+          <td><MemberEditModal member={m} positionOptions={POSITION_OPTIONS}/></td>
         </tr>)}</tbody></table></div>}</section></div>;
 }
 
