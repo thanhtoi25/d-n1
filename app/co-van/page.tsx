@@ -81,8 +81,8 @@ export default async function AdvisorPage() {
             {/* AVATAR/PHOTO */}
             <div style={{ position: "relative", width: 140, height: 165, borderRadius: 12, overflow: "hidden" }}>
               <Image
-                src="/images/advisor-default.jpg"
-                alt="Thầy Cố vấn học tập"
+                src={a?.avatarUrl || "/images/advisor-default.jpg"}
+                alt={a?.fullName || "Thầy Cố vấn học tập"}
                 fill
                 unoptimized
                 style={{ objectFit: "cover" }}

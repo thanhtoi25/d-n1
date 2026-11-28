@@ -10,13 +10,13 @@ import {
 import { AppShell } from "@/components/app-shell";
 import { AnnouncementComposer } from "@/components/announcement-composer";
 import { AnnouncementListManager } from "@/components/announcement-list-manager";
-import { requireUser } from "@/lib/auth";
+import { requireRole } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminPage() {
-  const user = await requireUser("/quan-tri");
+  const user = await requireRole("CLASS_OFFICER", "/quan-tri");
 
   const [memberCount, announcements, recentLogs] = await Promise.all([
     prisma.member.count(),

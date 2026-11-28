@@ -92,8 +92,27 @@ export const POST = route("ADMIN", async (req, { user }) => {
 
     try {
       const buf = Buffer.from(await file.arrayBuffer());
-      await storage.put(avatarKey(member.id, ext), buf);
-      const avatarUrl = `/api/members/${member.id}/avatar?ext=${ext}&v=${Date.now()}`;
+      const isPng = buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+      const isJpg = buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+      if (!isPng && !isJpg) {
+        unmatched.push({
+          filename: file.name,
+          reason: "Tệp không phải ảnh PNG/JPEG chuẩn (ví dụ ảnh HEIC đổi đuôi)",
+        });
+        continue;
+      }
+      const mime = isPng ? "image/png" : "image/jpeg";
+      let avatarUrl: string;
+      if (process.env.VERCEL) {
+        avatarUrl = `data:${mime};base64,${buf.toString("base64")}`;
+      } else {
+        try {
+          await storage.put(avatarKey(member.id, ext), buf);
+          avatarUrl = `/api/members/${member.id}/avatar?ext=${ext}&v=${Date.now()}`;
+        } catch {
+          avatarUrl = `data:${mime};base64,${buf.toString("base64")}`;
+        }
+      }
       await prisma.member.update({
         where: { id: member.id },
         data: { avatarUrl },

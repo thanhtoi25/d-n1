@@ -208,7 +208,7 @@ export default async function AnnouncementsPage({ searchParams }: { searchParams
                 return (
                   <Link
                     key={item.id}
-                    href={`/thong-bao?id=${item.id}${cat !== "all" ? `&cat=${cat}` : ""}${q ? `&q=${q}` : ""}`}
+                    href={`/thong-bao?id=${item.id}${cat !== "all" ? `&cat=${cat}` : ""}${tag ? `&tag=${tag}` : ""}${q ? `&q=${encodeURIComponent(q)}` : ""}${sort !== "newest" ? `&sort=${sort}` : ""}`}
                     className={`notice-card c-${idx % 4} ${isUrgent ? "urgent" : ""} ${isSelected ? "selected" : ""}`}
                   >
                     <div className="top">
