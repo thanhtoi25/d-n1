@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
 import { ZodError, type ZodType } from "zod";
 import type { Role } from "@prisma/client";
@@ -29,6 +30,13 @@ export function route<P = Record<string, never>>(min: Role, handler: Handler<P>)
       if (!user) throw new HttpError(401, "Bạn cần đăng nhập.");
       if (!hasRole(user.role, min)) throw new HttpError(403, "Bạn không có quyền thực hiện thao tác này.");
       const result = await handler(req, { user, params: await ctx.params });
+      if (!["GET", "HEAD"].includes(req.method)) {
+        try {
+          revalidatePath("/", "layout");
+        } catch {
+          // Bỏ qua trong môi trường unit test không có Next.js request store
+        }
+      }
       return result instanceof Response ? result : NextResponse.json({ data: result });
     } catch (error) {
       return toErrorResponse(error);

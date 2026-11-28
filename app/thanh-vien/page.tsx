@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { List, Search, ShieldCheck, Users } from "lucide-react";
+import { ShieldCheck, Users } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
-import { MemberAvatar } from "@/components/member-avatar";
+import { MembersDirectory } from "@/components/members-directory";
 import { ExportMembersExcelButton, PrintButton } from "@/components/page-actions";
 import { requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -14,42 +14,28 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const tab = sp.tab || "all"; // all | bcs | member
   const q = sp.q || "";
-  const page = Number(sp.page) || 1;
 
-  // Query filter
+  // Lấy toàn bộ danh sách lớp để tìm kiếm tức thì (live filter) mượt và chuẩn xác 100%
   const query = memberListQuery.parse({
-    q: q || undefined,
-    position: undefined,
-    page,
+    page: 1,
     pageSize: 100,
   });
 
-  const [data, allMembersStats, totalPositions] = await Promise.all([
+  const [data, totalPositions] = await Promise.all([
     listMembers(query, user),
-    prisma.member.findMany({
-      select: { id: true, fullName: true, gender: true, positions: { select: { id: true } } },
-    }),
     prisma.classPosition.count(),
   ]);
 
   const isFemaleMember = (m: { fullName: string; gender?: string | null }) =>
     m.gender ? m.gender === "Nữ" : m.fullName.includes("Vy") || m.fullName.includes("Thy") || /\bThị\b/i.test(m.fullName);
 
-  const totalMembers = allMembersStats.length;
-  const femaleCount = allMembersStats.filter((m) => isFemaleMember(m)).length;
+  const allItems = data.items;
+  const totalMembers = allItems.length;
+  const femaleCount = allItems.filter((m) => isFemaleMember(m)).length;
   const maleCount = Math.max(0, totalMembers - femaleCount);
   const malePct = totalMembers > 0 ? ((maleCount / totalMembers) * 100).toFixed(1) : "0.0";
   const femalePct = totalMembers > 0 ? ((femaleCount / totalMembers) * 100).toFixed(1) : "0.0";
-  const officerMembersCount = allMembersStats.filter((m) => m.positions.length > 0).length;
-  const regularMembersCount = Math.max(0, totalMembers - officerMembersCount);
-
-  // Lọc theo tab ở giao diện nếu chọn BCS
-  let displayItems = data.items;
-  if (tab === "bcs") {
-    displayItems = data.items.filter((m) => m.positions && m.positions.length > 0);
-  } else if (tab === "member") {
-    displayItems = data.items.filter((m) => !m.positions || m.positions.length === 0);
-  }
+  const officerMembersCount = allItems.filter((m) => m.positions.length > 0).length;
 
   return (
     <AppShell active="/thanh-vien">
@@ -78,7 +64,7 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
 
           <div style={{ display: "flex", gap: 10 }}>
             <ExportMembersExcelButton
-              rows={displayItems.map((m, i) => {
+              rows={allItems.map((m, i) => {
                 const isFemale = isFemaleMember(m);
                 return {
                   stt: i + 1,
@@ -86,7 +72,7 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
                   fullName: m.fullName,
                   gender: isFemale ? "Nữ" : "Nam",
                   birthDate: m.birthDate || "—",
-                  position: m.positions?.[0]?.title ?? "Thành viên",
+                  position: m.positions.length > 0 ? m.positions.map((p) => p.title).join(", ") : "Thành viên",
                   email: m.publicEmail || `${m.studentCode ?? ""}@st.tvu.edu.vn`,
                 };
               })}
@@ -159,8 +145,8 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
               </span>
             </div>
             <div className="val">
-              {String(totalPositions).padStart(2, "0")}
-              <small>nhiệm vụ quản trị</small>
+              {String(officerMembersCount).padStart(2, "0")}
+              <small>cán sự ({totalPositions} chức vụ)</small>
             </div>
             <div className="foot">
               <span style={{ fontSize: "11px", color: "var(--muted)" }}>Nhiệm kỳ 2026 - 2027</span>
@@ -168,138 +154,7 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
           </div>
         </div>
 
-        {/* FILTER CARD & TABS */}
-        <div className="filter-card">
-          <div className="row">
-            {/* TABS */}
-            <div className="tabs">
-              <Link href="/thanh-vien?tab=all" className={`tab ${tab === "all" ? "active" : ""}`}>
-                <span>Tất cả</span>
-                <span className="count">({totalMembers})</span>
-              </Link>
-              <Link href="/thanh-vien?tab=bcs" className={`tab ${tab === "bcs" ? "active" : ""}`}>
-                <span>Ban cán sự</span>
-                <span className="count">({officerMembersCount})</span>
-              </Link>
-              <Link href="/thanh-vien?tab=member" className={`tab ${tab === "member" ? "active" : ""}`}>
-                <span>Thành viên</span>
-                <span className="count">({regularMembersCount})</span>
-              </Link>
-            </div>
-
-            {/* SEARCH INPUT */}
-            <form action="/thanh-vien" style={{ display: "flex", gap: 8, flex: 1, maxWidth: 360, marginLeft: "auto" }}>
-              <input type="hidden" name="tab" value={tab} />
-              <div className="search" style={{ width: "100%", height: 36, background: "#f8fafc" }}>
-                <Search size={14} />
-                <input name="q" defaultValue={q} placeholder="Lọc họ tên hoặc MSSV..." />
-              </div>
-              <div className="view-toggle">
-                <span className="active" style={{ padding: "6px 9px", display: "grid", placeItems: "center" }}>
-                  <List size={15} />
-                </span>
-              </div>
-            </form>
-          </div>
-        </div>
-
-        {/* MEMBERS DATA TABLE */}
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th style={{ width: 48, textAlign: "center" }}>STT</th>
-                <th style={{ width: 110 }}>MÃ SV</th>
-                <th>HỌ VÀ TÊN</th>
-                <th style={{ width: 90 }}>GIỚI TÍNH</th>
-                <th style={{ width: 120 }}>NGÀY SINH</th>
-                <th style={{ width: 170 }}>CHỨC VỤ PHỤ TRÁCH</th>
-                <th style={{ width: 130 }}>HỒ SƠ HỌC VỤ</th>
-                <th style={{ width: 80, textAlign: "center" }}>CHI TIẾT</th>
-              </tr>
-            </thead>
-            <tbody>
-              {displayItems.length === 0 ? (
-                <tr>
-                  <td colSpan={8} style={{ textAlign: "center", padding: "30px", color: "var(--muted)" }}>
-                    Không tìm thấy thành viên nào phù hợp với bộ lọc.
-                  </td>
-                </tr>
-              ) : (
-                displayItems.map((m, i) => {
-                  const isOfficer = m.positions && m.positions.length > 0;
-                  const pos = m.positions?.[0];
-                  // Phân biệt giới tính từ cột gender (hoặc suy từ họ tên nếu chưa nhập)
-                  const isFemale = isFemaleMember(m);
-
-                  return (
-                    <tr key={m.id}>
-                      <td style={{ textAlign: "center", fontFamily: "var(--mono)", color: "var(--muted)", fontSize: "11px" }}>
-                        {String(i + 1).padStart(2, "0")}
-                      </td>
-                      <td className="code" style={{ fontWeight: 600 }}>
-                        {m.studentCode ?? "11052600" + (i + 1)}
-                      </td>
-                      <td>
-                        <div className="member-cell">
-                          <MemberAvatar name={m.fullName} avatarUrl={m.avatarUrl} size={40} className={isOfficer ? "officer" : isFemale ? "female" : ""} />
-                          <span style={{ fontWeight: 650 }}>{m.fullName}</span>
-                        </div>
-                      </td>
-                      <td>
-                        {isFemale ? (
-                          <span className="badge green" style={{ padding: "2px 7px", fontSize: "10px" }}>
-                            Nữ
-                          </span>
-                        ) : (
-                          <span className="badge gray" style={{ padding: "2px 7px", fontSize: "10px" }}>
-                            Nam
-                          </span>
-                        )}
-                      </td>
-                      <td style={{ fontFamily: "var(--mono)", fontSize: "11.5px", color: "var(--ink-2)" }}>
-                        {m.birthDate || "—"}
-                      </td>
-                      <td>
-                        {isOfficer ? (
-                          <span className="badge" style={{ background: "var(--blue)", color: "#fff", padding: "3px 8px" }}>
-                            ★ {pos?.title}
-                          </span>
-                        ) : (
-                          <span className="badge outline" style={{ color: "var(--muted)" }}>
-                            Thành viên
-                          </span>
-                        )}
-                      </td>
-                      <td>
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "var(--green)", fontSize: "11.5px", fontWeight: 600 }}>
-                          <span style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--green)" }} />
-                          Đầy đủ
-                        </span>
-                      </td>
-                      <td style={{ textAlign: "center" }}>
-                        <Link
-                          href={`/thanh-vien/${m.id}`}
-                          className="btn btn-sm"
-                          style={{ color: "var(--blue)", background: "var(--blue-50)", border: "none", padding: "3px 9px" }}
-                        >
-                          Chi tiết
-                        </Link>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-
-          <div className="table-foot">
-            <span>Hiển thị {displayItems.length} trên tổng số {totalMembers} sinh viên</span>
-            <span style={{ fontFamily: "var(--mono)", fontSize: "11px" }}>
-              Khóa tuyển sinh: K26 (2026) • Mã chuyên ngành: 7480107
-            </span>
-          </div>
-        </div>
+        <MembersDirectory members={allItems} initialTab={tab} initialQuery={q} />
       </div>
     </AppShell>
   );

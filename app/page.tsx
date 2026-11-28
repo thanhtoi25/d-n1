@@ -313,7 +313,9 @@ export default async function HomePage() {
                     <div key={pos.id} className="person-row">
                       <MemberAvatar name={pos.member.fullName} avatarUrl={pos.member.avatarUrl} size={32} />
                       <div>
-                        <strong>{pos.member.fullName}</strong>
+                        <Link href={`/thanh-vien/${pos.member.id}`}>
+                          <strong>{pos.member.fullName}</strong>
+                        </Link>
                         <small>
                           {pos.title}
                           {pos.duties ? ` • ${pos.duties}` : ""}

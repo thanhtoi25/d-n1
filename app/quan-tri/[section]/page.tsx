@@ -130,7 +130,7 @@ async function Members() {
       {data.items.length === 0 ? <EmptyState title="Chưa có thành viên" detail="Thêm thủ công hoặc nhập từ Excel/CSV."/> : <div className="table-wrap"><table><thead><tr><th>Ảnh</th><th>Mã SV</th><th>Họ tên</th><th>Giới tính</th><th>Chức vụ / Ban cán sự</th><th>Tài khoản</th><th>Quản lý</th></tr></thead><tbody>
         {data.items.map((m) => <tr key={m.id}>
           <td>{m.avatarUrl ? <Image unoptimized className="member-avatar" src={m.avatarUrl} alt={`Ảnh ${m.fullName}`} width={44} height={44}/> : <span className="member-avatar member-avatar-empty">{m.fullName.trim().charAt(0).toUpperCase()}</span>}</td>
-          <td>{m.studentCode ?? "—"}</td><td><strong>{m.fullName}</strong><div className="meta">{m.publicEmail ?? m.publicPhone ?? "Chưa có liên hệ công khai"}</div></td>
+          <td>{m.studentCode ?? "—"}</td><td><Link href={`/thanh-vien/${m.id}`} className="link"><strong>{m.fullName}</strong></Link><div className="meta">{m.publicEmail ?? m.publicPhone ?? "Chưa có liên hệ công khai"}</div></td>
           <td>{m.gender ?? (m.fullName.includes("Vy") || m.fullName.includes("Thy") ? "Nữ" : "Nam")}</td>
           <td>{m.positions.length ? <div className="position-chips">{m.positions.map((p) => <span className="badge" key={p.id}>{p.title}</span>)}</div> : <span className="meta">Thành viên</span>}</td>
           <td>{"hasAccount" in m && m.hasAccount ? "Có" : "Chưa có"}</td>
@@ -156,8 +156,26 @@ async function Positions() {
     <section className="card"><div className="card-head"><h2>Gán chức vụ</h2></div><div className="card-body">{members.length === 0 ? <p className="meta">Cần có thành viên trước khi gán chức vụ.</p> : <ApiForm url="/api/positions" submit="Gán chức vụ" fields={[
       { name: "memberId", label: "Thành viên", type: "select", required: true, options: members.map((m) => ({ value: m.id, label: `${m.fullName}${m.studentCode ? ` (${m.studentCode})` : ""}` })) },
       { name: "title", label: "Chức vụ", type: "select", required: true, options: POSITION_OPTIONS }, { name: "duties", label: "Nhiệm vụ", type: "textarea" }, { name: "publicEmail", label: "Email liên hệ", type: "email" }]}/>}</div></section>
-    <section className="card"><div className="card-head"><h2>Hiện tại</h2></div>{positions.length === 0 ? <EmptyState title="Chưa có chức vụ" detail="Chưa gán chức vụ nào."/> : <div className="table-wrap"><table><thead><tr><th>Chức vụ</th><th>Thành viên</th><th>Thao tác</th></tr></thead><tbody>
-      {positions.map((p) => <tr key={p.id}><td>{p.title}</td><td>{p.member.fullName}</td><td><ApiButton url={`/api/positions/${p.id}`} method="DELETE" label="Gỡ" danger confirm="Gỡ chức vụ này?"/></td></tr>)}</tbody></table></div>}</section></div>;
+    <section className="card"><div className="card-head"><h2>Hiện tại ({positions.length})</h2></div>{positions.length === 0 ? <EmptyState title="Chưa có chức vụ" detail="Chưa gán chức vụ nào."/> : <div className="table-wrap"><table><thead><tr><th>Chức vụ</th><th>Thành viên phụ trách</th><th>Mã SV</th><th>Nhiệm vụ / Liên hệ</th><th>Thao tác</th></tr></thead><tbody>
+      {positions.map((p) => <tr key={p.id}>
+        <td><span className="badge" style={{ background: "var(--blue)", color: "#fff" }}>★ {p.title}</span></td>
+        <td>
+          <Link href={`/thanh-vien/${p.member.id}`} className="link" style={{ fontWeight: 700, color: "var(--blue)" }}>
+            {p.member.fullName}
+          </Link>
+        </td>
+        <td style={{ fontFamily: "var(--mono)", fontSize: "12px" }}>{p.member.studentCode ?? "—"}</td>
+        <td>
+          <div style={{ fontSize: "12px" }}>{p.duties || <span className="meta">Chưa mô tả nhiệm vụ</span>}</div>
+          {p.publicEmail && <div className="meta" style={{ fontSize: "11px" }}>{p.publicEmail}</div>}
+        </td>
+        <td>
+          <div className="row-actions">
+            <Link href={`/thanh-vien/${p.member.id}`} className="btn btn-sm" style={{ background: "var(--blue-50)", color: "var(--blue)", border: 0 }}>Hồ sơ</Link>
+            <ApiButton url={`/api/positions/${p.id}`} method="DELETE" label="Gỡ" danger confirm={`Gỡ chức vụ "${p.title}" của ${p.member.fullName}?`}/>
+          </div>
+        </td>
+      </tr>)}</tbody></table></div>}</section></div>;
 }
 
 async function Advisor() {

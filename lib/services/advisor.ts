@@ -45,15 +45,37 @@ export const listPositions = () =>
   });
 
 export async function addPosition(data: z.infer<typeof positionInput>, actor: SessionUser) {
-  if (!(await prisma.member.findUnique({ where: { id: data.memberId } }))) throw notFound("Không tìm thấy thành viên.");
+  const member = await prisma.member.findUnique({ where: { id: data.memberId }, select: { id: true, userId: true } });
+  if (!member) throw notFound("Không tìm thấy thành viên.");
   if (await prisma.classPosition.findUnique({ where: { memberId_title: { memberId: data.memberId, title: data.title } } }))
     throw new HttpError(409, "Thành viên đã giữ chức vụ này.");
   const p = await prisma.classPosition.create({ data });
+  // Tự động nâng quyền tài khoản liên kết từ MEMBER lên CLASS_OFFICER (không hạ ADMIN)
+  if (member.userId) {
+    await prisma.user.updateMany({
+      where: { id: member.userId, role: "MEMBER" },
+      data: { role: "CLASS_OFFICER" },
+    });
+  }
   await audit(actor.id, "POSITION_ADD", "ClassPosition", p.id, { title: p.title });
   return p;
 }
 
 export async function removePosition(id: string, actor: SessionUser) {
+  const existing = await prisma.classPosition.findUnique({
+    where: { id },
+    select: { memberId: true, member: { select: { userId: true } } },
+  });
   await prisma.classPosition.delete({ where: { id } });
+  // Nếu thành viên không còn giữ chức vụ BCS nào nữa thì trả vai trò CLASS_OFFICER về MEMBER
+  if (existing?.member.userId) {
+    const remaining = await prisma.classPosition.count({ where: { memberId: existing.memberId } });
+    if (remaining === 0) {
+      await prisma.user.updateMany({
+        where: { id: existing.member.userId, role: "CLASS_OFFICER" },
+        data: { role: "MEMBER" },
+      });
+    }
+  }
   await audit(actor.id, "POSITION_REMOVE", "ClassPosition", id);
 }

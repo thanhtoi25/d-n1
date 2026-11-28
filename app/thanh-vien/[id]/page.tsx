@@ -52,7 +52,6 @@ export default async function MemberDetailPage({ params }: { params: Promise<{ i
   const nextMember = currentIndex < allMembers.length - 1 ? allMembers[currentIndex + 1] : allMembers[0];
 
   const isOfficer = member.positions && member.positions.length > 0;
-  const officerPos = member.positions?.[0];
   const isFemale = member.gender ? member.gender === "Nữ" : member.fullName.includes("Vy") || member.fullName.includes("Thy");
   const fmt = (v: number | null) => (v === null || v === undefined ? "—" : v.toLocaleString("vi-VN"));
   const sum = summarize(member.grades);
@@ -122,13 +121,14 @@ export default async function MemberDetailPage({ params }: { params: Promise<{ i
               <MemberAvatar name={member.fullName} avatarUrl={member.avatarUrl} size={90} className="profile-photo" />
 
               <div>
-                <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
                   <h1 style={{ fontSize: "26px", fontWeight: 800, margin: 0 }}>{member.fullName}</h1>
-                  {isOfficer && (
-                    <span className="badge green" style={{ padding: "3px 8px" }}>
-                      ★ {officerPos?.title}
-                    </span>
-                  )}
+                  {isOfficer &&
+                    member.positions.map((p) => (
+                      <span key={p.id} className="badge green" style={{ padding: "3px 8px" }}>
+                        ★ {p.title}
+                      </span>
+                    ))}
                 </div>
 
                 <div style={{ display: "flex", gap: 14, alignItems: "center", marginTop: 6, flexWrap: "wrap" }}>
@@ -209,14 +209,18 @@ export default async function MemberDetailPage({ params }: { params: Promise<{ i
               <span className="tab active">Thông tin học vụ & Vai trò</span>
             </div>
             {isOfficer ? (
-              <div className="card" style={{ padding: "20px 24px", borderLeft: "4px solid var(--green)" }}>
-                <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10 }}>
-                  <ShieldCheck size={18} style={{ color: "var(--green)" }} />
-                  <h3 style={{ fontSize: "15px", fontWeight: 750, margin: 0 }}>Trọng trách Ban cán sự: {officerPos?.title}</h3>
-                </div>
-                {officerPos?.duties && (
-                  <p style={{ fontSize: "13px", color: "var(--ink-2)", lineHeight: 1.7, margin: 0, whiteSpace: "pre-line" }}>{officerPos.duties}</p>
-                )}
+              <div className="stack" style={{ gap: 12 }}>
+                {member.positions.map((pos) => (
+                  <div key={pos.id} className="card" style={{ padding: "20px 24px", borderLeft: "4px solid var(--green)" }}>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: pos.duties ? 10 : 0 }}>
+                      <ShieldCheck size={18} style={{ color: "var(--green)" }} />
+                      <h3 style={{ fontSize: "15px", fontWeight: 750, margin: 0 }}>Trọng trách Ban cán sự: {pos.title}</h3>
+                    </div>
+                    {pos.duties && (
+                      <p style={{ fontSize: "13px", color: "var(--ink-2)", lineHeight: 1.7, margin: 0, whiteSpace: "pre-line" }}>{pos.duties}</p>
+                    )}
+                  </div>
+                ))}
               </div>
             ) : (
               <div className="card" style={{ padding: "16px 24px", borderLeft: "4px solid var(--line)" }}>

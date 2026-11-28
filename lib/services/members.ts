@@ -88,8 +88,25 @@ const include = { positions: true, user: { select: { status: true, role: true } 
 export async function listMembers(query: z.infer<typeof memberListQuery>, viewer: SessionUser) {
   const where: Prisma.MemberWhereInput = {};
   if (query.q) {
-    const term = normalizeSearch(query.q);
-    where.OR = [{ searchName: { contains: term } }, { studentCode: { contains: query.q.trim() } }];
+    const raw = query.q.trim();
+    const rawLower = raw.toLocaleLowerCase("vi-VN");
+    const rawUpper = raw.toLocaleUpperCase("vi-VN");
+    const normalized = normalizeSearch(raw);
+    const words = normalized.split(/\s+/).filter(Boolean);
+    if (words.length > 0) {
+      where.AND = words.map((w) => ({
+        OR: [
+          { searchName: { contains: w } },
+          { studentCode: { contains: w, mode: "insensitive" } },
+          { publicEmail: { contains: w, mode: "insensitive" } },
+          { positions: { some: { title: { contains: raw, mode: "insensitive" } } } },
+          { positions: { some: { title: { contains: rawLower, mode: "insensitive" } } } },
+          { positions: { some: { title: { contains: rawUpper, mode: "insensitive" } } } },
+        ],
+      }));
+    } else {
+      where.studentCode = { contains: raw, mode: "insensitive" };
+    }
   }
   if (query.position) where.positions = { some: { title: query.position } };
 
