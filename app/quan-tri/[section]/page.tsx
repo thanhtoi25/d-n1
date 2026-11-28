@@ -13,10 +13,12 @@ import { PageHead } from "@/components/page-head";
 import { BatchAvatarImport } from "@/components/batch-avatar-import";
 import { AnnouncementComposer } from "@/components/announcement-composer";
 import { AnnouncementListManager } from "@/components/announcement-list-manager";
+import { AiScheduleManager } from "@/components/ai-schedule-manager";
 import { requireRole } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { listAccounts } from "@/lib/services/accounts";
 import { getAdvisor, listPositions } from "@/lib/services/advisor";
+import { listAiKnowledge, listAllSchedules } from "@/lib/services/ai-assistant";
 import { listMembers } from "@/lib/services/members";
 
 export const dynamic = "force-dynamic";
@@ -27,6 +29,7 @@ const sections: Record<string, { title: string; description: string; min: "ADMIN
   "co-van": { title: "Quản lý cố vấn học tập", description: "Cập nhật hồ sơ, thông tin liên hệ và lịch tư vấn.", min: "ADMIN" },
   "thong-bao": { title: "Quản lý thông báo", description: "Soạn thảo, xuất bản, ghim và lưu trữ thông báo.", min: "CLASS_OFFICER" },
   "tai-khoan": { title: "Tài khoản & phân quyền", description: "Mời người dùng, kích hoạt tài khoản và kiểm soát vai trò.", min: "ADMIN" },
+  "tro-ly-ai": { title: "Dữ liệu Trợ lý AI — Lịch học, Phòng học & Lịch thi", description: "Cung cấp file dữ liệu lịch học, phòng học, lịch thi và quy chế học vụ cho Chatbox AI và trang hồ sơ sinh viên.", min: "ADMIN" },
 };
 const ROLES = [{ value: "MEMBER", label: "Thành viên" }, { value: "CLASS_OFFICER", label: "Ban cán sự" }, { value: "ADMIN", label: "Quản trị viên" }];
 const ROLE_LABEL = Object.fromEntries(ROLES.map((r) => [r.value, r.label]));
@@ -65,6 +68,9 @@ export default async function AdminSection({ params }: { params: Promise<{ secti
           <Link href="/quan-tri/tai-khoan" className={`tab ${section === "tai-khoan" ? "active" : ""}`} style={section !== "tai-khoan" ? { background: "#fff" } : undefined}>
             <span>Tài khoản & Quyền</span>
           </Link>
+          <Link href="/quan-tri/tro-ly-ai" className={`tab ${section === "tro-ly-ai" ? "active" : ""}`} style={section !== "tro-ly-ai" ? { background: "#fff" } : undefined}>
+            <span>🤖 Trợ lý AI & Lịch học</span>
+          </Link>
         </>
       )}
     </div>
@@ -73,7 +79,13 @@ export default async function AdminSection({ params }: { params: Promise<{ secti
     {section === "co-van" && <Advisor/>}
     {section === "thong-bao" && <Announcements isAdmin={user.role === "ADMIN"} userId={user.id}/>}
     {section === "tai-khoan" && <Accounts selfId={user.id}/>}
+    {section === "tro-ly-ai" && <AiDataSection/>}
   </div></AppShell>;
+}
+
+async function AiDataSection() {
+  const [schedules, knowledge] = await Promise.all([listAllSchedules(), listAiKnowledge(false)]);
+  return <AiScheduleManager schedules={schedules} knowledge={knowledge}/>;
 }
 
 async function Members() {

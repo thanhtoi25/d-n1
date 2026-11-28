@@ -1,0 +1,107 @@
+{
+  "semester": "Học kỳ I — Năm học 2026 - 2027",
+  "className": "DA26TTNT",
+  "schedules": [
+    {
+      "studentCode": null,
+      "subjectCode": "220101",
+      "groupCode": "01",
+      "subjectName": "Nhập môn Trí tuệ Nhân tạo",
+      "dayOfWeek": "Thứ 2",
+      "timeSlot": "Tiết 1–4 (07:00 - 10:35)",
+      "room": "C71.201",
+      "lecturer": "ThS. Võ Thành C",
+      "examDate": "12/01/2027",
+      "examTime": "07:30 - 09:00",
+      "examRoom": "C71.301",
+      "note": "Mang theo laptop khi thực hành tuần chẵn"
+    },
+    {
+      "studentCode": null,
+      "subjectCode": "220102",
+      "groupCode": "01",
+      "subjectName": "Cơ sở Lập trình Python cho AI",
+      "dayOfWeek": "Thứ 3",
+      "timeSlot": "Tiết 6–9 (13:00 - 16:35)",
+      "room": "Phòng máy B21.104",
+      "lecturer": "TS. Nguyễn Minh Khoa",
+      "examDate": "15/01/2027",
+      "examTime": "13:30 - 15:00",
+      "examRoom": "Phòng máy B21.104",
+      "note": "Thi thực hành trên máy tính"
+    },
+    {
+      "studentCode": null,
+      "subjectCode": "220103",
+      "groupCode": "01",
+      "subjectName": "Giải tích & Đại số tuyến tính",
+      "dayOfWeek": "Thứ 4",
+      "timeSlot": "Tiết 1–4 (07:00 - 10:35)",
+      "room": "C71.205",
+      "lecturer": "ThS. Trần Quốc Tuấn",
+      "examDate": "18/01/2027",
+      "examTime": "07:30 - 09:30",
+      "examRoom": "C71.305",
+      "note": "Thi tự luận 120 phút, không sử dụng tài liệu"
+    },
+    {
+      "studentCode": null,
+      "subjectCode": "450015",
+      "groupCode": "02",
+      "subjectName": "Pháp luật đại cương",
+      "dayOfWeek": "Thứ 5",
+      "timeSlot": "Tiết 1–3 (07:00 - 09:40)",
+      "room": "Hội trường D11.101",
+      "lecturer": "ThS. Lê Thị Hồng Hạnh",
+      "examDate": "20/01/2027",
+      "examTime": "09:30 - 10:45",
+      "examRoom": "D11.202",
+      "note": "Thi trắc nghiệm tập trung"
+    },
+    {
+      "studentCode": null,
+      "subjectCode": "220105",
+      "groupCode": "01",
+      "subjectName": "Kỹ năng mềm & Đạo đức AI",
+      "dayOfWeek": "Thứ 6",
+      "timeSlot": "Tiết 6–8 (13:00 - 15:40)",
+      "room": "C71.108",
+      "lecturer": "ThS. Phạm Thanh Thảo",
+      "examDate": "22/01/2027",
+      "examTime": "13:30 - 16:00",
+      "examRoom": "C71.108",
+      "note": "Báo cáo thuyết trình nhóm cuối kỳ"
+    },
+    {
+      "studentCode": null,
+      "subjectCode": "SHL-HK1",
+      "groupCode": "DA26TTNT",
+      "subjectName": "Sinh hoạt lớp định kỳ cùng CVHT",
+      "dayOfWeek": "Thứ 6 (Tuần đầu tháng)",
+      "timeSlot": "15:45 - 17:00",
+      "room": "C71.201",
+      "lecturer": "CVHT Võ Thành C & Ban cán sự",
+      "examDate": null,
+      "examTime": null,
+      "examRoom": null,
+      "note": "Điểm danh bắt buộc tính vào điểm rèn luyện"
+    }
+  ],
+  "knowledge": [
+    {
+      "topic": "EXAM",
+      "title": "Quy định bắt buộc khi đi thi kết thúc học phần",
+      "content": "• Sinh viên có mặt tại phòng thi trước giờ mở đề ít nhất 15 phút.\n• Bắt buộc mang theo Thẻ sinh viên hoặc Căn cước công dân bản gốc.\n• Tuyệt đối không mang điện thoại di động, đồng hồ thông minh vào phòng thi.\n• Nếu trùng lịch thi hoặc ốm đau đột xuất có giấy viện, liên hệ ngay Cố vấn học tập trước giờ thi để làm đơn hoãn thi hợp lệ."
+    },
+    {
+      "topic": "ACADEMIC",
+      "title": "Cách tính điểm GPA hệ 4, quy đổi điểm chữ & xếp loại học lực",
+      "content": "• Quy đổi điểm hệ 10: ≥ 9.0: A+ (4.0) | ≥ 8.0: A (3.5) | ≥ 7.0: B+ (3.0) | ≥ 6.0: B (2.5) | ≥ 5.0: C+ (2.0) | ≥ 4.0: C (1.5 — Đạt) | ≥ 3.0: D+ (1.0 — Cải thiện) | < 3.0: F (0.0 — Học lại).\n• Xếp loại học kỳ theo GPA hệ 4: Xuất sắc (≥ 3.60), Giỏi (3.20 – 3.59), Khá (2.50 – 3.19), Trung bình (2.00 – 2.49), Yếu (1.00 – 1.99)."
+    },
+    {
+      "topic": "FAQ",
+      "title": "Sơ đồ tòa nhà & cách tìm phòng học nhanh cho tân sinh viên K26",
+      "content": "• Ký hiệu phòng học (ví dụ C71.201): C71 là Tòa nhà Khoa CNTT (Khu C), chữ số đầu tiên sau dấu chấm (2) là Tầng 2, hai số cuối (01) là Phòng số 01.\n• Phòng máy B21.104: Nằm tại Tầng 1, Tòa nhà Thực hành Máy tính Khu B.\n• Hội trường D11.101: Tầng 1, Khu giảng đường trung tâm Khu D."
+    }
+  ]
+}

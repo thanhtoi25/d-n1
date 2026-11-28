@@ -16,6 +16,7 @@ import { PrintButton } from "@/components/page-actions";
 import { hasRole, requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { convert, summarize } from "@/lib/grades";
+import { getSchedulesForStudent } from "@/lib/services/ai-assistant";
 
 export const dynamic = "force-dynamic";
 
@@ -42,10 +43,13 @@ export default async function MemberDetailPage({ params }: { params: Promise<{ i
   });
 
   // Lấy cơ cấu Ban cán sự từ CSDL (tự cập nhật khi thay đổi chức vụ)
-  const classPositions = await prisma.classPosition.findMany({
-    include: { member: { select: { id: true, fullName: true } } },
-    orderBy: { createdAt: "asc" },
-  });
+  const [classPositions, studentSchedules] = await Promise.all([
+    prisma.classPosition.findMany({
+      include: { member: { select: { id: true, fullName: true } } },
+      orderBy: { createdAt: "asc" },
+    }),
+    getSchedulesForStudent(member.studentCode),
+  ]);
 
   const currentIndex = allMembers.findIndex((m) => m.id === member.id);
   const prevMember = currentIndex > 0 ? allMembers[currentIndex - 1] : allMembers[allMembers.length - 1];
@@ -227,6 +231,77 @@ export default async function MemberDetailPage({ params }: { params: Promise<{ i
                 <h3 style={{ fontSize: "15px", fontWeight: 750, margin: 0 }}>Vai trò: Thành viên</h3>
               </div>
             )}
+
+            {/* LỊCH HỌC, PHÒNG HỌC & LỊCH THI CÁ NHÂN */}
+            <div id="lich-hoc" className="card" style={{ padding: "20px 24px", marginTop: 16 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
+                <h3 style={{ fontSize: "15px", fontWeight: 750, margin: 0 }}>
+                  📅 Lịch học, Phòng học & Lịch thi ({studentSchedules.length} học phần)
+                </h3>
+                <span className="badge" style={{ background: "var(--blue-50)", color: "var(--blue)" }}>
+                  Học kỳ I • 2026 - 2027
+                </span>
+              </div>
+
+              {studentSchedules.length === 0 ? (
+                <p className="meta" style={{ margin: 0 }}>
+                  Chưa có dữ liệu lịch học. Quản trị viên cập nhật tại mục Quản trị › Trợ lý AI & Lịch học.
+                </p>
+              ) : (
+                <div className="table-wrap">
+                  <table style={{ fontSize: "12.5px" }}>
+                    <thead>
+                      <tr>
+                        <th>Thứ & Khung giờ</th>
+                        <th>Học phần</th>
+                        <th>Phòng học</th>
+                        <th>Giảng viên</th>
+                        <th>Lịch thi & Phòng thi</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {studentSchedules.map((s) => (
+                        <tr key={s.id}>
+                          <td>
+                            <strong>{s.dayOfWeek}</strong>
+                            <div className="meta" style={{ fontSize: "11.5px" }}>{s.timeSlot}</div>
+                          </td>
+                          <td>
+                            <strong>{s.subjectName}</strong>
+                            {(s.subjectCode || s.studentCode) && (
+                              <div className="meta" style={{ fontSize: "11px" }}>
+                                {s.subjectCode ? `Mã MH: ${s.subjectCode}` : ""}
+                                {s.groupCode ? ` · Nhóm ${s.groupCode}` : ""}
+                                {s.studentCode ? " · (Lịch riêng SV)" : ""}
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            <span className="badge" style={{ background: "var(--blue-50)", color: "var(--blue)", fontWeight: 750 }}>
+                              📍 {s.room}
+                            </span>
+                          </td>
+                          <td>{s.lecturer ?? "—"}</td>
+                          <td>
+                            {s.examDate ? (
+                              <>
+                                <strong>{s.examDate}</strong>
+                                {s.examTime && <span className="meta"> ({s.examTime})</span>}
+                                <div className="meta" style={{ fontSize: "11.5px", color: "var(--green)", fontWeight: 600 }}>
+                                  Phòng thi: {s.examRoom ?? s.room}
+                                </div>
+                              </>
+                            ) : (
+                              <span className="meta">Theo lịch khoa</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
 
             <div className="card" style={{ padding: "20px 24px", marginTop: 16 }}>
               <h3 style={{ fontSize: "15px", fontWeight: 750, margin: "0 0 12px" }}>Xem điểm</h3>

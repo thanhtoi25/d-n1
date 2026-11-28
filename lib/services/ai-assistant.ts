@@ -1,0 +1,768 @@
+import { readFileSync } from "fs";
+import path from "path";
+import * as XLSX from "xlsx";
+import { z } from "zod";
+import type { AiTopic } from "@prisma/client";
+import defaultScheduleData from "@/data/du-lieu-lich-hoc-lich-thi.json";
+import { prisma } from "@/lib/prisma";
+import { audit } from "@/lib/audit";
+import type { SessionUser } from "@/lib/auth";
+import { HttpError } from "@/lib/api";
+import { summarize } from "@/lib/grades";
+import { normalizeStudentCode, sanitizeText } from "@/lib/text";
+import { formatDate, removeVietnameseTones } from "@/lib/utils";
+
+export const AI_TOPICS: { value: AiTopic; label: string }[] = [
+  { value: "SCHEDULE", label: "Lịch học / Thời khóa biểu" },
+  { value: "EXAM", label: "Lịch thi / Kiểm tra" },
+  { value: "ACADEMIC", label: "Quy chế & Học vụ" },
+  { value: "FAQ", label: "Hướng dẫn & Sơ đồ phòng học" },
+];
+
+export const TOPIC_LABEL: Record<AiTopic, string> = {
+  SCHEDULE: "Lịch học",
+  EXAM: "Lịch thi",
+  ACADEMIC: "Quy chế & Học vụ",
+  FAQ: "Hướng dẫn",
+};
+
+export const aiKnowledgeInput = z.object({
+  topic: z.enum(["SCHEDULE", "EXAM", "ACADEMIC", "FAQ"]).default("FAQ"),
+  title: z.string().trim().min(2, "Tiêu đề tối thiểu 2 ký tự.").max(200).transform(sanitizeText),
+  content: z.string().trim().min(2, "Nội dung tối thiểu 2 ký tự.").max(8000).transform(sanitizeText),
+  active: z.boolean().default(true),
+});
+
+export const aiKnowledgeUpdate = aiKnowledgeInput.partial();
+
+export const scheduleInput = z.object({
+  studentCode: z.string().trim().max(30).optional().nullable().transform((v) => normalizeStudentCode(v)),
+  subjectCode: z.string().trim().max(30).optional().nullable().transform((v) => (v ? sanitizeText(v) : null)),
+  groupCode: z.string().trim().max(20).optional().nullable().transform((v) => (v ? sanitizeText(v) : null)),
+  subjectName: z.string().trim().min(2, "Tên môn học tối thiểu 2 ký tự.").max(200).transform(sanitizeText),
+  dayOfWeek: z.string().trim().min(2, "Vui lòng nhập Thứ học.").max(50).transform(sanitizeText),
+  timeSlot: z.string().trim().min(2, "Vui lòng nhập Tiết / Giờ học.").max(100).transform(sanitizeText),
+  room: z.string().trim().min(1, "Vui lòng nhập Phòng học.").max(100).transform(sanitizeText),
+  lecturer: z.string().trim().max(120).optional().nullable().transform((v) => (v ? sanitizeText(v) : null)),
+  examDate: z.string().trim().max(50).optional().nullable().transform((v) => (v ? sanitizeText(v) : null)),
+  examTime: z.string().trim().max(50).optional().nullable().transform((v) => (v ? sanitizeText(v) : null)),
+  examRoom: z.string().trim().max(100).optional().nullable().transform((v) => (v ? sanitizeText(v) : null)),
+  note: z.string().trim().max(500).optional().nullable().transform((v) => (v ? sanitizeText(v) : null)),
+});
+
+type SeedFileShape = {
+  semester?: string;
+  className?: string;
+  schedules?: {
+    studentCode?: string | null;
+    subjectCode?: string | null;
+    groupCode?: string | null;
+    subjectName: string;
+    dayOfWeek: string;
+    timeSlot: string;
+    room: string;
+    lecturer?: string | null;
+    examDate?: string | null;
+    examTime?: string | null;
+    examRoom?: string | null;
+    note?: string | null;
+  }[];
+  knowledge?: {
+    topic: AiTopic;
+    title: string;
+    content: string;
+  }[];
+};
+
+function readDefaultDataFile(): SeedFileShape {
+  try {
+    const filePath = path.join(process.cwd(), "data", "du-lieu-lich-hoc-lich-thi.json");
+    const raw = readFileSync(filePath, "utf-8");
+    return JSON.parse(raw) as SeedFileShape;
+  } catch {
+    return defaultScheduleData as SeedFileShape;
+  }
+}
+
+/** Tự động nạp dữ liệu từ file có sẵn `data/du-lieu-lich-hoc-lich-thi.json` nếu CSDL đang trống. */
+export async function ensureDefaultAiData() {
+  const [schedCount, knowCount] = await Promise.all([
+    prisma.classSchedule.count(),
+    prisma.aiKnowledge.count(),
+  ]);
+
+  if (schedCount === 0 || knowCount === 0) {
+    const seed = readDefaultDataFile();
+    if (schedCount === 0 && seed.schedules && seed.schedules.length > 0) {
+      await prisma.classSchedule.createMany({
+        data: seed.schedules.map((s) => ({
+          studentCode: s.studentCode ?? null,
+          subjectCode: s.subjectCode ?? null,
+          groupCode: s.groupCode ?? null,
+          subjectName: s.subjectName,
+          dayOfWeek: s.dayOfWeek,
+          timeSlot: s.timeSlot,
+          room: s.room,
+          lecturer: s.lecturer ?? null,
+          examDate: s.examDate ?? null,
+          examTime: s.examTime ?? null,
+          examRoom: s.examRoom ?? null,
+          note: s.note ?? null,
+        })),
+      });
+    }
+    if (knowCount === 0 && seed.knowledge && seed.knowledge.length > 0) {
+      await prisma.aiKnowledge.createMany({
+        data: seed.knowledge.map((k) => ({
+          topic: k.topic,
+          title: k.title,
+          content: k.content,
+          active: true,
+        })),
+      });
+    }
+  }
+}
+
+export async function reloadFromBuiltInFile(actor: SessionUser) {
+  const seed = readDefaultDataFile();
+  await prisma.$transaction(async (tx) => {
+    await tx.classSchedule.deleteMany({});
+    if (seed.schedules?.length) {
+      await tx.classSchedule.createMany({
+        data: seed.schedules.map((s) => ({
+          studentCode: s.studentCode ?? null,
+          subjectCode: s.subjectCode ?? null,
+          groupCode: s.groupCode ?? null,
+          subjectName: s.subjectName,
+          dayOfWeek: s.dayOfWeek,
+          timeSlot: s.timeSlot,
+          room: s.room,
+          lecturer: s.lecturer ?? null,
+          examDate: s.examDate ?? null,
+          examTime: s.examTime ?? null,
+          examRoom: s.examRoom ?? null,
+          note: s.note ?? null,
+        })),
+      });
+    }
+  });
+  await ensureDefaultAiData();
+  await audit(actor.id, "SCHEDULE_RELOAD_FILE", "ClassSchedule", undefined, { count: seed.schedules?.length ?? 0 });
+  return { imported: seed.schedules?.length ?? 0 };
+}
+
+function dayOrder(day: string) {
+  const d = removeVietnameseTones(day);
+  if (d.includes("thu 2") || d.includes("thu hai")) return 2;
+  if (d.includes("thu 3") || d.includes("thu ba")) return 3;
+  if (d.includes("thu 4") || d.includes("thu tu")) return 4;
+  if (d.includes("thu 5") || d.includes("thu nam")) return 5;
+  if (d.includes("thu 6") || d.includes("thu sau")) return 6;
+  if (d.includes("thu 7") || d.includes("thu bay")) return 7;
+  if (d.includes("chu nhat") || d.includes("cn")) return 8;
+  return 9;
+}
+
+/** Lấy danh sách lịch học, phòng học & lịch thi áp dụng cho một sinh viên cụ thể (gồm lịch chung cả lớp + lịch riêng theo MSSV). */
+export async function getSchedulesForStudent(studentCode: string | null) {
+  await ensureDefaultAiData();
+  const rows = await prisma.classSchedule.findMany({
+    where: studentCode
+      ? { OR: [{ studentCode: null }, { studentCode }] }
+      : { studentCode: null },
+  });
+  return rows.sort((a, b) => dayOrder(a.dayOfWeek) - dayOrder(b.dayOfWeek) || a.timeSlot.localeCompare(b.timeSlot));
+}
+
+export async function listAllSchedules() {
+  await ensureDefaultAiData();
+  const rows = await prisma.classSchedule.findMany();
+  return rows.sort((a, b) => dayOrder(a.dayOfWeek) - dayOrder(b.dayOfWeek) || (a.studentCode ?? "").localeCompare(b.studentCode ?? ""));
+}
+
+export async function createScheduleItem(data: z.infer<typeof scheduleInput>, actor: SessionUser) {
+  const item = await prisma.classSchedule.create({ data });
+  await audit(actor.id, "SCHEDULE_CREATE", "ClassSchedule", item.id, { subjectName: item.subjectName, room: item.room });
+  return item;
+}
+
+export async function deleteScheduleItem(id: string, actor: SessionUser) {
+  await prisma.classSchedule.delete({ where: { id } });
+  await audit(actor.id, "SCHEDULE_DELETE", "ClassSchedule", id);
+}
+
+/** Quản trị viên tải lên file dữ liệu Lịch học & Lịch thi (.xlsx, .xls, .csv hoặc .json). */
+export async function importScheduleFromFile(file: File, replaceAll: boolean, actor: SessionUser) {
+  if (file.size === 0) throw new HttpError(400, "Tệp rỗng.");
+  if (file.size > 5 * 1024 * 1024) throw new HttpError(413, "Tệp vượt quá 5 MB.");
+
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  const buf = Buffer.from(await file.arrayBuffer());
+  const parsedRows: z.infer<typeof scheduleInput>[] = [];
+
+  if (ext === "json") {
+    let json: SeedFileShape | NonNullable<SeedFileShape["schedules"]>;
+    try {
+      json = JSON.parse(buf.toString("utf-8"));
+    } catch {
+      throw new HttpError(422, "Tệp JSON không hợp lệ.");
+    }
+    const arr = Array.isArray(json) ? json : (json.schedules ?? []);
+    for (const item of arr) {
+      const p = scheduleInput.safeParse(item);
+      if (p.success) parsedRows.push(p.data);
+    }
+  } else if (["xlsx", "xls", "csv"].includes(ext)) {
+    const wb =
+      ext === "csv"
+        ? XLSX.read(new TextDecoder("utf-8").decode(buf).replace(/^\uFEFF/, ""), { type: "string", raw: true })
+        : XLSX.read(buf, { type: "buffer" });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    if (!ws) throw new HttpError(400, "Không tìm thấy sheet dữ liệu.");
+    const grid = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: "", raw: false });
+    const headers = (grid[0] ?? []).map((h) => removeVietnameseTones(String(h ?? "")).trim());
+
+    const colIdx = (patterns: string[]) => headers.findIndex((h) => patterns.some((p) => h.includes(p)));
+    const idxStudent = colIdx(["mssv", "ma sv", "ma sinh vien"]);
+    const idxCode = colIdx(["ma mh", "ma mon", "ma hoc phan"]);
+    const idxGroup = colIdx(["nhom"]);
+    const idxSubject = colIdx(["ten mon", "mon hoc", "hoc phan"]);
+    const idxDay = colIdx(["thu", "ngay hoc"]);
+    const idxTime = colIdx(["tiet", "gio hoc", "khung gio", "ca hoc"]);
+    const idxRoom = colIdx(["phong hoc", "phong"]);
+    const idxLecturer = colIdx(["giang vien", "gv"]);
+    const idxExamDate = colIdx(["ngay thi"]);
+    const idxExamTime = colIdx(["gio thi", "ca thi"]);
+    const idxExamRoom = colIdx(["phong thi"]);
+    const idxNote = colIdx(["ghi chu", "luu y"]);
+
+    if (idxSubject < 0 || idxDay < 0 || idxRoom < 0) {
+      throw new HttpError(422, "File Excel/CSV cần có ít nhất các cột: Tên môn học, Thứ, Tiết/Giờ học, Phòng học.");
+    }
+
+    for (const row of grid.slice(1)) {
+      const get = (idx: number) => (idx >= 0 ? String(row[idx] ?? "").trim() : "");
+      const subjectName = get(idxSubject);
+      if (!subjectName) continue;
+      const p = scheduleInput.safeParse({
+        studentCode: get(idxStudent) || null,
+        subjectCode: get(idxCode) || null,
+        groupCode: get(idxGroup) || null,
+        subjectName,
+        dayOfWeek: get(idxDay) || "Chưa xếp thứ",
+        timeSlot: get(idxTime) || "Theo thông báo",
+        room: get(idxRoom) || "Chưa xếp phòng",
+        lecturer: get(idxLecturer) || null,
+        examDate: get(idxExamDate) || null,
+        examTime: get(idxExamTime) || null,
+        examRoom: get(idxExamRoom) || null,
+        note: get(idxNote) || null,
+      });
+      if (p.success) parsedRows.push(p.data);
+    }
+  } else {
+    throw new HttpError(415, "Chỉ hỗ trợ tệp .xlsx, .xls, .csv hoặc .json.");
+  }
+
+  if (parsedRows.length === 0) {
+    throw new HttpError(422, "Không tìm thấy dòng lịch học hợp lệ nào trong tệp.");
+  }
+
+  await prisma.$transaction(async (tx) => {
+    if (replaceAll) await tx.classSchedule.deleteMany({});
+    await tx.classSchedule.createMany({ data: parsedRows });
+  });
+
+  await audit(actor.id, "SCHEDULE_IMPORT_FILE", "ClassSchedule", undefined, {
+    fileName: file.name,
+    imported: parsedRows.length,
+    replaceAll,
+  });
+
+  return { imported: parsedRows.length };
+}
+
+export async function listAiKnowledge(onlyActive = false) {
+  await ensureDefaultAiData();
+  return prisma.aiKnowledge.findMany({
+    where: onlyActive ? { active: true } : {},
+    orderBy: [{ topic: "asc" }, { updatedAt: "desc" }],
+  });
+}
+
+export async function createAiKnowledge(data: z.infer<typeof aiKnowledgeInput>, actor: SessionUser) {
+  const item = await prisma.aiKnowledge.create({ data });
+  await audit(actor.id, "AI_KNOWLEDGE_CREATE", "AiKnowledge", item.id, { topic: item.topic, title: item.title });
+  return item;
+}
+
+export async function updateAiKnowledge(id: string, data: z.infer<typeof aiKnowledgeUpdate>, actor: SessionUser) {
+  const item = await prisma.aiKnowledge.update({ where: { id }, data });
+  await audit(actor.id, "AI_KNOWLEDGE_UPDATE", "AiKnowledge", item.id, { fields: Object.keys(data) });
+  return item;
+}
+
+export async function deleteAiKnowledge(id: string, actor: SessionUser) {
+  await prisma.aiKnowledge.delete({ where: { id } });
+  await audit(actor.id, "AI_KNOWLEDGE_DELETE", "AiKnowledge", id);
+}
+
+export type ChatMessage = { role: "user" | "assistant"; content: string };
+
+export type ChatResponse = {
+  reply: string;
+  mode: "gemini" | "database-rag";
+  navigateTo?: string;
+  actionLabel?: string;
+  autoNavigate?: boolean;
+};
+
+function scoreMatch(text: string, queryWords: string[]) {
+  const norm = removeVietnameseTones(text);
+  let score = 0;
+  for (const w of queryWords) {
+    if (w.length < 2) continue;
+    if (norm.includes(w)) score += w.length >= 4 ? 3 : 1;
+  }
+  return score;
+}
+
+export async function answerChatQuestion(
+  rawQuestion: string,
+  history: ChatMessage[],
+  viewer: SessionUser,
+): Promise<ChatResponse> {
+  const question = rawQuestion.trim();
+  await ensureDefaultAiData();
+
+  const now = new Date();
+  const [knowledge, allSchedules, announcements, advisor, positions, members, linkedProfile] = await Promise.all([
+    prisma.aiKnowledge.findMany({
+      where: { active: true },
+      orderBy: [{ topic: "asc" }, { updatedAt: "desc" }],
+    }),
+    prisma.classSchedule.findMany(),
+    prisma.announcement.findMany({
+      where: { status: "PUBLISHED" },
+      orderBy: [{ pinned: "desc" }, { publishedAt: "desc" }],
+      take: 15,
+      select: {
+        id: true,
+        title: true,
+        summary: true,
+        content: true,
+        category: true,
+        importance: true,
+        pinned: true,
+        deadline: true,
+        publishedAt: true,
+      },
+    }),
+    prisma.advisor.findFirst(),
+    prisma.classPosition.findMany({
+      include: { member: { select: { id: true, fullName: true, studentCode: true, publicEmail: true } } },
+      orderBy: { title: "asc" },
+    }),
+    prisma.member.findMany({
+      include: { grades: { orderBy: { subjectCode: "asc" } }, positions: true },
+      orderBy: { studentCode: "asc" },
+    }),
+    prisma.member.findUnique({
+      where: { userId: viewer.id },
+      include: { grades: { orderBy: { subjectCode: "asc" } }, positions: true },
+    }),
+  ]);
+
+  // Nếu user chưa nối userId trực tiếp nhưng trùng email công khai, tự động nhận diện hồ sơ sinh viên đó
+  const myProfile =
+    linkedProfile ??
+    members.find((m) => m.publicEmail?.toLowerCase() === viewer.email.toLowerCase()) ??
+    null;
+
+  const qNorm = removeVietnameseTones(question);
+  const words = qNorm.split(/[^a-z0-9]+/).filter(Boolean);
+  const hasAny = (phrases: string[]) => phrases.some((p) => qNorm.includes(p));
+
+  // Kiểm tra xem người dùng đang hỏi cho chính mình hay hỏi giúp 1 sinh viên cụ thể theo Tên / MSSV
+  const mentionedStudent = members.find((m) => {
+    if (m.studentCode && qNorm.includes(m.studentCode.toLowerCase())) return true;
+    const nameNorm = removeVietnameseTones(m.fullName);
+    if (nameNorm.length > 4 && qNorm.includes(nameNorm)) return true;
+    const parts = nameNorm.split(/\s+/).filter(Boolean);
+    if (parts.length >= 3) {
+      const lastTwo = parts.slice(-2).join(" ");
+      if (lastTwo.length >= 7 && qNorm.includes(lastTwo)) return true;
+    }
+    return false;
+  });
+
+  const targetStudent = mentionedStudent ?? myProfile;
+  const targetSchedules = allSchedules
+    .filter((s) => !s.studentCode || (targetStudent?.studentCode && s.studentCode === targetStudent.studentCode))
+    .sort((a, b) => dayOrder(a.dayOfWeek) - dayOrder(b.dayOfWeek) || a.timeSlot.localeCompare(b.timeSlot));
+
+  const wantsAutoNavigate = hasAny([
+    "mo trang",
+    "vao trang",
+    "truy cap trang",
+    "chuyen den trang",
+    "mo ho so",
+    "vao ho so",
+    "dan toi",
+    "dua toi den",
+  ]);
+
+  const targetProfileLink = targetStudent ? `/thanh-vien/${targetStudent.id}#lich-hoc` : undefined;
+  const targetActionLabel = targetStudent
+    ? `Xem lịch học & phòng học trên hồ sơ ${targetStudent.fullName}`
+    : undefined;
+
+  // 1. Nếu có cấu hình GEMINI_API_KEY thì kết hợp Gemini 2.5 Flash + toàn bộ dữ liệu lịch học / phòng học / hồ sơ SV
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (geminiKey) {
+    try {
+      const targetSummary = targetStudent ? summarize(targetStudent.grades) : null;
+      const systemContext = [
+        `Bạn là Trợ lý Học vụ AI của lớp DA26TTNT (Ngành Trí tuệ Nhân tạo).`,
+        `Người đang chat: ${viewer.displayName} (${viewer.email}).`,
+        targetStudent
+          ? `Sinh viên đang được tra cứu hồ sơ: ${targetStudent.fullName} (MSSV: ${targetStudent.studentCode ?? "—"}, đường dẫn hồ sơ: /thanh-vien/${targetStudent.id}#lich-hoc).`
+          : `Người chat hiện chưa gắn MSSV cụ thể, áp dụng lịch học chung của lớp DA26TTNT.`,
+        `Nguyên tắc: Trả lời ngắn gọn, rõ ràng bằng tiếng Việt dựa đúng vào dữ liệu Quản trị viên đã cung cấp dưới đây (tuyệt đối không tự bịa phòng học hay ngày thi).`,
+        ``,
+        `=== LỊCH HỌC, PHÒNG HỌC & LỊCH THI ÁP DỤNG ===`,
+        ...targetSchedules.map(
+          (s) =>
+            `- ${s.dayOfWeek} | ${s.timeSlot} | Môn: ${s.subjectName}${s.subjectCode ? ` (${s.subjectCode})` : ""} | PHÒNG HỌC: ${s.room}${s.lecturer ? ` | GV: ${s.lecturer}` : ""}${s.examDate ? ` | LỊCH THI: ${s.examDate} (${s.examTime ?? ""}) tại Phòng thi ${s.examRoom ?? s.room}` : ""}${s.note ? ` | Ghi chú: ${s.note}` : ""}`,
+        ),
+        ``,
+        `=== TÀI LIỆU HƯỚNG DẪN & QUY CHẾ DO ADMIN CUNG CẤP ===`,
+        ...knowledge.map((k) => `[${TOPIC_LABEL[k.topic]}] ${k.title}:\n${k.content}`),
+        ``,
+        `=== THÔNG BÁO ĐANG PHÁT HÀNH ===`,
+        ...announcements.map(
+          (a) =>
+            `- [${a.category}] ${a.title}${a.deadline ? ` (Hạn: ${formatDate(a.deadline)})` : ""} — Link: /thong-bao/${a.id}`,
+        ),
+        ``,
+        `=== CỐ VẤN HỌC TẬP & BAN CÁN SỰ ===`,
+        advisor
+          ? `CVHT: ${advisor.fullName ?? "—"}, Email: ${advisor.publicEmail ?? "—"}, Lịch tiếp SV: ${advisor.officeHours ?? "—"}`
+          : "",
+        ...positions.map((p) => `- ${p.title}: ${p.member.fullName} (${p.member.studentCode ?? ""})`),
+        targetStudent
+          ? `=== ĐIỂM SỐ CỦA ${targetStudent.fullName} ===\nChuyên cần: ${targetStudent.attendanceScore ?? "—"}/10, Khen thưởng: ${targetStudent.rewardScore ?? "—"}/10, GPA hệ 10: ${targetSummary?.gpa10 ?? "—"}, GPA hệ 4: ${targetSummary?.gpa4 ?? "—"}, Xếp loại: ${targetSummary?.rank ?? "—"}.`
+          : "",
+      ].join("\n");
+
+      const contents = [
+        ...history.slice(-6).map((m) => ({
+          role: m.role === "assistant" ? "model" : "user",
+          parts: [{ text: m.content }],
+        })),
+        { role: "user", parts: [{ text: question }] },
+      ];
+
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemContext }] },
+            contents,
+            generationConfig: { temperature: 0.25, maxOutputTokens: 900 },
+          }),
+        },
+      );
+
+      if (res.ok) {
+        const json = await res.json();
+        const text = json?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("").trim();
+        if (text) {
+          return {
+            reply: text,
+            mode: "gemini",
+            navigateTo: targetProfileLink,
+            actionLabel: targetActionLabel,
+            autoNavigate: wantsAutoNavigate && !!targetProfileLink,
+          };
+        }
+      }
+    } catch {
+      // Chuyển sang bộ suy luận trực tiếp từ CSDL nội bộ
+    }
+  }
+
+  // 2. Bộ máy Tư vấn Học vụ thông minh đọc trực tiếp từ File dữ liệu Admin & Hồ sơ sinh viên
+  // (A) Lời chào / Hướng dẫn
+  if (
+    qNorm.length <= 28 &&
+    hasAny(["xin chao", "chao ai", "hello", "hi", "ban la ai", "giup gi", "lam duoc gi"]) &&
+    !hasAny(["lich", "thi", "phong", "diem", "co van", "lop truong"])
+  ) {
+    return {
+      mode: "database-rag",
+      navigateTo: myProfile ? `/thanh-vien/${myProfile.id}#lich-hoc` : undefined,
+      actionLabel: myProfile ? `Mở hồ sơ & lịch học của ${myProfile.fullName}` : undefined,
+      reply: [
+        `Xin chào **${viewer.displayName}**! Mình là **Trợ lý Học vụ AI lớp DA26TTNT**.`,
+        `Mình đã đồng bộ dữ liệu lịch học – lịch thi từ tệp dữ liệu của Quản trị viên${myProfile ? ` và kết nối với hồ sơ sinh viên **${myProfile.fullName} (${myProfile.studentCode ?? "—"})**` : ""}.`,
+        ``,
+        `Bạn có thể hỏi mình ngay:`,
+        `• **Xem lịch học & phòng học cá nhân:** *"Xem lịch học và phòng học của tôi"*, *"Thứ 2 học ở phòng nào?"*`,
+        `• **Tra cứu giúp bạn trong lớp:** *"Xem lịch học và phòng học của 119526038"*`,
+        `• **Mở thẳng trang hồ sơ:** *"Mở trang thông tin của tôi xem lịch học"*`,
+        `• **Xem lịch thi & phòng thi:** *"Lịch thi học kỳ này và phòng thi?"*`,
+        `• **Điểm số, Cố vấn HT & Thông báo:** *"Điểm GPA của tôi?"*, *"Lịch gặp Cố vấn học tập?"*`,
+      ].join("\n"),
+    };
+  }
+
+  const sections: string[] = [];
+
+  // Kiểm tra lọc theo Thứ cụ thể (Thứ 2 .. Thứ 7)
+  const dayFilters: { keys: string[]; match: string; label: string }[] = [
+    { keys: ["thu 2", "thu hai"], match: "thu 2", label: "Thứ 2" },
+    { keys: ["thu 3", "thu ba"], match: "thu 3", label: "Thứ 3" },
+    { keys: ["thu 4", "thu tu"], match: "thu 4", label: "Thứ 4" },
+    { keys: ["thu 5", "thu nam"], match: "thu 5", label: "Thứ 5" },
+    { keys: ["thu 6", "thu sau"], match: "thu 6", label: "Thứ 6" },
+    { keys: ["thu 7", "thu bay"], match: "thu 7", label: "Thứ 7" },
+  ];
+  const matchedDay = dayFilters.find((d) => hasAny(d.keys));
+
+  const askExam = hasAny([
+    "lich thi",
+    "ngay thi",
+    "gio thi",
+    "phong thi",
+    "khi nao thi",
+    "thi cuoi ky",
+    "thi mon",
+    "han nop",
+    "deadline",
+  ]);
+
+  const askScheduleOrRoom =
+    Boolean(matchedDay) ||
+    wantsAutoNavigate ||
+    hasAny([
+      "lich hoc",
+      "thoi khoa bieu",
+      "tkb",
+      "phong hoc",
+      "hoc phong nao",
+      "phong may",
+      "o phong nao",
+      "hoc o dau",
+      "hoc mon gi",
+      "lich cua toi",
+      "trang thong tin",
+    ]);
+
+  // (B) Hỏi về LỊCH HỌC & PHÒNG HỌC (của bản thân hoặc của sinh viên được nhắc tên)
+  if (askScheduleOrRoom) {
+    const filtered = matchedDay
+      ? targetSchedules.filter((s) => removeVietnameseTones(s.dayOfWeek).includes(matchedDay.match))
+      : targetSchedules;
+
+    const studentHeader = targetStudent
+      ? `📅 **Lịch học & Phòng học của sinh viên ${targetStudent.fullName} (MSSV: ${targetStudent.studentCode ?? "—"})${matchedDay ? ` — ${matchedDay.label}` : ""}:**`
+      : `📅 **Lịch học & Phòng học lớp DA26TTNT${matchedDay ? ` — ${matchedDay.label}` : ""}:**`;
+
+    const lines: string[] = [studentHeader];
+
+    if (filtered.length === 0) {
+      lines.push(
+        matchedDay
+          ? `Hiện không có lịch học nào vào **${matchedDay.label}** trong dữ liệu Quản trị viên cung cấp.`
+          : `Hiện Quản trị viên chưa cập nhật lịch học trong hệ thống.`,
+      );
+    } else {
+      for (const s of filtered) {
+        lines.push(
+          `• **${s.dayOfWeek}** (${s.timeSlot}): **${s.subjectName}**${s.subjectCode ? ` [${s.subjectCode}]` : ""}\n  📍 **Phòng học:** **${s.room}**${s.lecturer ? ` · GV: ${s.lecturer}` : ""}${s.note ? ` *(${s.note})*` : ""}`,
+        );
+      }
+    }
+
+    const roomGuide = knowledge.find((k) => k.topic === "FAQ" && removeVietnameseTones(k.title).includes("phong hoc"));
+    if (roomGuide && hasAny(["phong hoc", "o dau", "toa nha", "tim phong"])) {
+      lines.push(`\n🧭 **Mẹo tìm phòng nhanh:**\n${roomGuide.content}`);
+    }
+
+    if (targetStudent) {
+      lines.push(
+        wantsAutoNavigate
+          ? `\n✅ **Mình đang chuyển bạn tới thẳng mục Lịch học & Phòng học trên trang thông tin của ${targetStudent.fullName}!**`
+          : `\n👉 Bạn có thể bấm nút bên dưới để mở trực tiếp bảng **Lịch học & Phòng học** trên trang hồ sơ của **${targetStudent.fullName}** (/thanh-vien/${targetStudent.id}#lich-hoc).`,
+      );
+    }
+    sections.push(lines.join("\n"));
+  }
+
+  // (C) Hỏi về LỊCH THI & PHÒNG THI
+  if (askExam) {
+    const examSchedules = targetSchedules.filter((s) => s.examDate);
+    const examDocs = knowledge.filter((k) => k.topic === "EXAM");
+    const deadlineNotices = announcements.filter((a) => a.deadline && a.deadline >= now);
+
+    const header = targetStudent
+      ? `📝 **Lịch thi & Phòng thi của ${targetStudent.fullName} (${targetStudent.studentCode ?? "DA26TTNT"}):**`
+      : `📝 **Lịch thi & Phòng thi lớp DA26TTNT:**`;
+
+    const lines: string[] = [header];
+    if (examSchedules.length > 0) {
+      for (const s of examSchedules) {
+        lines.push(
+          `• **${s.subjectName}**${s.subjectCode ? ` (${s.subjectCode})` : ""}: Ngày **${s.examDate}** · Giờ: **${s.examTime ?? "Theo thông báo"}** · 📍 **Phòng thi: ${s.examRoom ?? s.room}**${s.note ? ` *(${s.note})*` : ""}`,
+        );
+      }
+    } else {
+      lines.push(`Hiện chưa có ngày thi cụ thể cho từng môn trong tệp dữ liệu.`);
+    }
+
+    if (deadlineNotices.length > 0) {
+      lines.push(`\n⏰ **Hạn chót (Deadline) thông báo sắp tới:**`);
+      for (const a of deadlineNotices.slice(0, 4)) {
+        lines.push(`• **${a.title}** — Hạn: **${formatDate(a.deadline)}** (/thong-bao/${a.id})`);
+      }
+    }
+
+    for (const d of examDocs.slice(0, 1)) {
+      lines.push(`\n⚠️ **${d.title}:**\n${d.content}`);
+    }
+    sections.push(lines.join("\n"));
+  }
+
+  // (D) Hỏi cụ thể về một MÔN HỌC (ví dụ: "môn Python học phòng nào, khi nào thi?")
+  if (sections.length === 0) {
+    const matchedCourses = targetSchedules.filter((s) => scoreMatch(`${s.subjectName} ${s.subjectCode ?? ""}`, words) >= 3);
+    if (matchedCourses.length > 0) {
+      const lines = [
+        `📘 **Thông tin học phần tra cứu cho ${targetStudent ? targetStudent.fullName : "lớp DA26TTNT"}:**`,
+      ];
+      for (const s of matchedCourses) {
+        lines.push(
+          `• **${s.subjectName}** ${s.subjectCode ? `(${s.subjectCode})` : ""}:\n  - **Lịch học:** ${s.dayOfWeek}, ${s.timeSlot} tại **Phòng ${s.room}**${s.lecturer ? ` (GV: ${s.lecturer})` : ""}\n  - **Lịch thi:** ${s.examDate ? `Ngày **${s.examDate}** (${s.examTime ?? ""}) tại **Phòng thi ${s.examRoom ?? s.room}**` : "Chưa có lịch thi"}`,
+        );
+      }
+      sections.push(lines.join("\n"));
+    }
+  }
+
+  // (E) Hỏi về ĐIỂM SỐ / KẾT QUẢ HỌC TẬP
+  if (hasAny(["diem", "gpa", "xep loai", "hoc luc", "chuyen can", "khen thuong", "tin chi"])) {
+    if (targetStudent) {
+      const isSelf = myProfile?.id === targetStudent.id;
+      const canSeeScores = isSelf || viewer.role !== "MEMBER";
+      if (!canSeeScores) {
+        sections.push(`🔒 Để bảo mật quyền riêng tư, bạn chỉ xem được chi tiết điểm số của chính mình.`);
+      } else {
+        const sum = summarize(targetStudent.grades);
+        const lines = [
+          `📊 **Kết quả học tập của ${targetStudent.fullName} (MSSV: ${targetStudent.studentCode ?? "—"}):**`,
+          `• **Chuyên cần:** **${targetStudent.attendanceScore ?? "—"}/10** | **Khen thưởng:** **${targetStudent.rewardScore ?? "—"}/10**`,
+          `• **GPA hệ 10:** **${sum.gpa10?.toFixed(2) ?? "Chưa có điểm môn"}** | **GPA hệ 4:** **${sum.gpa4?.toFixed(2) ?? "—"}** | **Xếp loại:** **${sum.rank}**`,
+        ];
+        if (targetStudent.grades.length > 0) {
+          for (const g of targetStudent.grades.slice(0, 6)) {
+            lines.push(`• ${g.subjectName} (${g.credits} TC): Điểm TK = **${g.final10 ?? "—"}**`);
+          }
+        }
+        sections.push(lines.join("\n"));
+      }
+    } else {
+      const rule = knowledge.find((k) => k.topic === "ACADEMIC");
+      if (rule) sections.push(`📊 **${rule.title}:**\n${rule.content}`);
+    }
+  }
+
+  // (F) Hỏi về CỐ VẤN HỌC TẬP & BAN CÁN SỰ
+  if (hasAny(["co van", "cvht", "lich tiep", "vo thanh"])) {
+    if (advisor) {
+      sections.push(
+        `👨‍🏫 **Cố vấn học tập lớp DA26TTNT:**\n• **${advisor.fullName ?? "Thầy Võ Thành C"}** (${advisor.title ?? "Giảng viên CVHT"})\n• **Email:** ${advisor.publicEmail ?? "—"} | **Giờ tiếp SV:** **${advisor.officeHours ?? "Chiều Thứ 3 & Thứ 5"}**\n👉 Chi tiết tại: /co-van`,
+      );
+    }
+  }
+
+  if (hasAny(["ban can su", "bcs", "lop truong", "lop pho", "bi thu"])) {
+    if (positions.length > 0) {
+      sections.push(
+        `🛡️ **Ban cán sự lớp DA26TTNT:**\n` +
+          positions.map((p) => `• **${p.title}:** **${p.member.fullName}** (MSSV: ${p.member.studentCode ?? "—"})`).join("\n") +
+          `\n👉 Xem tại: /ban-can-su`,
+      );
+    }
+  }
+
+  // (G) Nếu nhắc tên / MSSV 1 sinh viên mà chưa hỏi riêng mục nào -> trả về tóm tắt hồ sơ + lịch học & phòng học của bạn đó!
+  if (sections.length === 0 && mentionedStudent) {
+    const pos = mentionedStudent.positions.length
+      ? mentionedStudent.positions.map((p) => p.title).join(", ")
+      : "Thành viên";
+    const lines = [
+      `👤 **Hồ sơ & Lịch học của ${mentionedStudent.fullName} (MSSV: ${mentionedStudent.studentCode ?? "—"}):**`,
+      `• **Vai trò:** ${pos} | **Email:** ${mentionedStudent.publicEmail ?? "—"}`,
+      `• **Số môn trong thời khóa biểu hiện tại:** **${targetSchedules.length} học phần**`,
+      ...targetSchedules.slice(0, 5).map((s) => `  - ${s.dayOfWeek} (${s.timeSlot}): **${s.subjectName}** — 📍 Phòng **${s.room}**`),
+    ];
+    sections.push(lines.join("\n"));
+  }
+
+  if (sections.length > 0) {
+    return {
+      reply: sections.join("\n\n---\n\n"),
+      mode: "database-rag",
+      navigateTo: targetProfileLink,
+      actionLabel: targetActionLabel,
+      autoNavigate: wantsAutoNavigate && !!targetProfileLink,
+    };
+  }
+
+  // (H) Tìm kiếm mở rộng trong Kho tri thức AI & Thông báo lớp
+  const matchedDocs = knowledge
+    .map((k) => ({ item: k, score: scoreMatch(`${k.title} ${k.content}`, words) }))
+    .filter((x) => x.score >= 3)
+    .sort((a, b) => b.score - a.score);
+
+  const matchedNotices = announcements
+    .map((a) => ({ item: a, score: scoreMatch(`${a.title} ${a.summary ?? ""} ${a.content}`, words) }))
+    .filter((x) => x.score >= 3)
+    .sort((a, b) => b.score - a.score);
+
+  if (matchedDocs.length > 0 || matchedNotices.length > 0) {
+    const lines = [`💡 **Thông tin tra cứu từ dữ liệu lớp DA26TTNT:**`];
+    for (const { item } of matchedDocs.slice(0, 2)) {
+      lines.push(`\n**${item.title}**\n${item.content}`);
+    }
+    for (const { item } of matchedNotices.slice(0, 2)) {
+      lines.push(`\n📢 **${item.title}** (${formatDate(item.publishedAt)}) — Xem tại: /thong-bao/${item.id}`);
+    }
+    return {
+      reply: lines.join("\n"),
+      mode: "database-rag",
+      navigateTo: targetProfileLink,
+      actionLabel: targetActionLabel,
+    };
+  }
+
+  return {
+    mode: "database-rag",
+    navigateTo: targetProfileLink,
+    actionLabel: targetActionLabel,
+    reply: [
+      `Mình chưa tìm thấy dữ liệu khớp với *"${question}"* trong tệp dữ liệu hiện tại của Quản trị viên.`,
+      ``,
+      `Gợi ý các câu hỏi bạn có thể thử ngay:`,
+      `• *"Xem lịch học và phòng học của tôi"*`,
+      `• *"Mở trang thông tin của tôi xem lịch học"*`,
+      `• *"Thứ 2 học môn gì, ở phòng nào?"*`,
+      `• *"Lịch thi và phòng thi học kỳ này?"*`,
+      `• *"Xem lịch học của MSSV 119526038"*`,
+    ].join("\n"),
+  };
+}

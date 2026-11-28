@@ -1,5 +1,6 @@
 import Link from "next/link";
 import Image from "next/image";
+import { AiChatbox } from "@/components/ai-chatbox";
 import { BrandLogo } from "@/components/brand-logo";
 import { Bell, Calendar, ChevronDown, GraduationCap, Home, LogOut, Search, ShieldCheck, SlidersHorizontal, Users, CheckCircle } from "lucide-react";
 import { currentUser, hasRole } from "@/lib/auth";
@@ -121,6 +122,7 @@ export async function AppShell({ children, active = "/" }: { children: React.Rea
           </div>
         </header>
         {children}
+        {user && <AiChatbox userName={user.displayName} />}
       </main>
     </div>
   );

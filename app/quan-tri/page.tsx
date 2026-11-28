@@ -85,6 +85,9 @@ export default async function AdminPage() {
               <Link href="/quan-tri/tai-khoan" className="tab" style={{ background: "#fff" }}>
                 <span>Tài khoản & Quyền</span>
               </Link>
+              <Link href="/quan-tri/tro-ly-ai" className="tab" style={{ background: "#fff" }}>
+                <span>🤖 Trợ lý AI & Lịch học</span>
+              </Link>
             </>
           )}
         </div>

@@ -206,3 +206,43 @@ model SubjectGrade {
 
   @@unique([memberId, subjectCode])
 }
+
+
+enum AiTopic {
+  SCHEDULE
+  EXAM
+  ACADEMIC
+  FAQ
+}
+
+model ClassSchedule {
+  id          String   @id @default(cuid())
+  studentCode String?
+  subjectCode String?
+  groupCode   String?
+  subjectName String
+  dayOfWeek   String
+  timeSlot    String
+  room        String
+  lecturer    String?
+  examDate    String?
+  examTime    String?
+  examRoom    String?
+  note        String?
+  updatedAt   DateTime @updatedAt
+
+  @@index([studentCode])
+  @@index([subjectCode])
+}
+
+model AiKnowledge {
+  id        String   @id @default(cuid())
+  topic     AiTopic  @default(SCHEDULE)
+  title     String
+  content   String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([topic, active])
+}

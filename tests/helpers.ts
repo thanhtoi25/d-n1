@@ -5,7 +5,7 @@ import type { SessionUser } from "@/lib/auth";
 
 export async function resetDb() {
   await prisma.$executeRawUnsafe(
-    `TRUNCATE "AuditLog","AnnouncementRead","Attachment","Announcement","ClassPosition","Member","Session","ImportJob","Advisor","RateLimit","User" RESTART IDENTITY CASCADE`,
+    `TRUNCATE "AuditLog","AnnouncementRead","Attachment","Announcement","ClassPosition","ClassSchedule","AiKnowledge","Member","Session","ImportJob","Advisor","RateLimit","User" RESTART IDENTITY CASCADE`,
   );
 }
 
