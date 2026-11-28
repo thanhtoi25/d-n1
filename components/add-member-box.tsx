@@ -9,15 +9,16 @@ const POSITIONS = ["", "Lớp trưởng", "Lớp phó học tập", "Lớp phó 
 export function AddMemberBox() {
   const router = useRouter();
   const details = useRef<HTMLDetailsElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [dupCode, setDupCode] = useState(false);
 
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
+  async function saveMember(form: HTMLFormElement, overwrite = false) {
     const fd = new FormData(form);
     setPending(true);
     setError(null);
+    if (!overwrite) setDupCode(false);
     try {
       const memberResponse = await fetch("/api/members", {
         method: "POST",
@@ -25,13 +26,18 @@ export function AddMemberBox() {
         body: JSON.stringify({
           fullName: String(fd.get("fullName") ?? "").trim(),
           studentCode: String(fd.get("studentCode") ?? "").trim(),
+          gender: String(fd.get("gender") ?? "").trim(),
           publicEmail: String(fd.get("publicEmail") ?? "").trim(),
           publicPhone: String(fd.get("publicPhone") ?? "").trim(),
           bio: String(fd.get("bio") ?? "").trim(),
+          overwrite,
         }),
       });
       const memberJson = await memberResponse.json().catch(() => ({}));
-      if (!memberResponse.ok) throw new Error(memberJson.error ?? "Không thể thêm thành viên.");
+      if (!memberResponse.ok) {
+        if (memberResponse.status === 409) setDupCode(true);
+        throw new Error(memberJson.error ?? "Không thể thêm thành viên.");
+      }
       const memberId = memberJson.data.id as string;
 
       const image = fd.get("avatar");
@@ -55,6 +61,7 @@ export function AddMemberBox() {
       }
 
       form.reset();
+      setDupCode(false);
       details.current?.removeAttribute("open");
       router.refresh();
     } catch (reason) {
@@ -65,6 +72,11 @@ export function AddMemberBox() {
     }
   }
 
+  function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    saveMember(event.currentTarget, false);
+  }
+
   return (
     <details ref={details} className="card add-member-box">
       <summary className="card-head">
@@ -72,10 +84,11 @@ export function AddMemberBox() {
         <span className="btn btn-primary"><Plus size={15}/> Mở biểu mẫu</span>
       </summary>
       <div className="card-body">
-        <form className="stack-form" onSubmit={submit}>
+        <form ref={formRef} className="stack-form" onSubmit={submit}>
           <div className="member-form-grid">
             <div className="form-row"><label htmlFor="new-fullName">Họ và tên *</label><input id="new-fullName" className="field" name="fullName" required/></div>
             <div className="form-row"><label htmlFor="new-studentCode">Mã sinh viên</label><input id="new-studentCode" className="field" name="studentCode"/></div>
+            <div className="form-row"><label htmlFor="new-gender">Giới tính</label><select id="new-gender" className="field" name="gender" defaultValue="Nam"><option value="Nam">Nam</option><option value="Nữ">Nữ</option></select></div>
             <div className="form-row"><label htmlFor="new-email">Email công khai</label><input id="new-email" className="field" name="publicEmail" type="email"/></div>
             <div className="form-row"><label htmlFor="new-phone">Điện thoại công khai</label><input id="new-phone" className="field" name="publicPhone"/></div>
             <div className="form-row"><label htmlFor="new-position">Chức vụ</label><select id="new-position" className="field" name="position">{POSITIONS.map((p) => <option key={p} value={p}>{p || "Thành viên (không có chức vụ)"}</option>)}</select></div>
@@ -83,7 +96,20 @@ export function AddMemberBox() {
           </div>
           <div className="form-row"><label htmlFor="new-bio">Giới thiệu</label><textarea id="new-bio" className="field area" name="bio" rows={4}/></div>
           {error && <div className="error" role="alert">{error}</div>}
-          <button className="btn btn-primary" disabled={pending}><UserPlus size={15}/>{pending ? "Đang lưu..." : "Lưu thành viên"}</button>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <button className="btn btn-primary" disabled={pending}><UserPlus size={15}/>{pending ? "Đang lưu..." : "Lưu thành viên"}</button>
+            {dupCode && (
+              <button
+                type="button"
+                className="btn"
+                style={{ background: "var(--blue-50)", color: "var(--blue)", borderColor: "var(--blue)" }}
+                disabled={pending}
+                onClick={() => { if (formRef.current) saveMember(formRef.current, true); }}
+              >
+                Vẫn thêm (Ghi đè dữ liệu trước)
+              </button>
+            )}
+          </div>
         </form>
       </div>
     </details>

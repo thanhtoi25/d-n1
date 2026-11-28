@@ -3,16 +3,17 @@ import { notFound as nf } from "next/navigation";
 import {
   ChevronLeft,
   ChevronRight,
-  Download,
   FileSpreadsheet,
   Mail,
-  Printer,
   ShieldCheck,
   UserCheck,
 } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
+import { ApiForm } from "@/components/api-form";
 import { MemberAvatar } from "@/components/member-avatar";
-import { requireUser } from "@/lib/auth";
+import { MemberAvatarUpload } from "@/components/member-avatar-upload";
+import { PrintButton } from "@/components/page-actions";
+import { hasRole, requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { convert, summarize } from "@/lib/grades";
 
@@ -20,7 +21,7 @@ export const dynamic = "force-dynamic";
 
 export default async function MemberDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  await requireUser(`/thanh-vien/${id}`);
+  const user = await requireUser(`/thanh-vien/${id}`);
 
   // Tìm thành viên
   const member = await prisma.member.findUnique({
@@ -29,6 +30,10 @@ export default async function MemberDetailPage({ params }: { params: Promise<{ i
   });
 
   if (!member) nf();
+
+  const isSelf = member.userId === user.id;
+  const isStaff = hasRole(user.role, "CLASS_OFFICER");
+  const isAdmin = user.role === "ADMIN";
 
   // Lấy danh sách thành viên để làm thanh chuyển tiếp (Trước / Sau)
   const allMembers = await prisma.member.findMany({
@@ -48,7 +53,7 @@ export default async function MemberDetailPage({ params }: { params: Promise<{ i
 
   const isOfficer = member.positions && member.positions.length > 0;
   const officerPos = member.positions?.[0];
-  const isFemale = member.fullName.includes("Vy") || member.fullName.includes("Thy");
+  const isFemale = member.gender ? member.gender === "Nữ" : member.fullName.includes("Vy") || member.fullName.includes("Thy");
   const fmt = (v: number | null) => (v === null || v === undefined ? "—" : v.toLocaleString("vi-VN"));
   const sum = summarize(member.grades);
 
@@ -84,14 +89,19 @@ export default async function MemberDetailPage({ params }: { params: Promise<{ i
                 alignItems: "center",
               }}
             >
-              Danh bạ 27 SV <b style={{ background: "var(--blue)", color: "#fff", padding: "1px 6px", borderRadius: 4 }}>{currentIndex + 1}/27</b>
+              Danh bạ {allMembers.length} SV <b style={{ background: "var(--blue)", color: "#fff", padding: "1px 6px", borderRadius: 4 }}>{currentIndex + 1}/{allMembers.length}</b>
             </span>
-            <button className="btn btn-sm" style={{ background: "#fff" }} type="button">
-              <Printer size={13} />
-            </button>
-            <button className="btn btn-sm btn-primary" type="button">
-              Cập nhật hồ sơ
-            </button>
+            <PrintButton className="btn btn-sm" style={{ background: "#fff" }} iconSize={13} />
+            {isAdmin && (
+              <Link href="/quan-tri/thanh-vien" className="btn btn-sm btn-primary">
+                Quản lý hồ sơ (Admin)
+              </Link>
+            )}
+            {isSelf && (
+              <a href="#tu-cap-nhat-ho-so" className="btn btn-sm btn-primary">
+                Tự cập nhật hồ sơ cá nhân
+              </a>
+            )}
           </div>
         </div>
 
@@ -265,52 +275,73 @@ export default async function MemberDetailPage({ params }: { params: Promise<{ i
               </div>
               <p className="meta" style={{ margin: "10px 0 0", fontSize: "11.5px" }}>Điểm chuyên cần và khen thưởng do admin nhập.</p>
             </div>
+
+            {isSelf && (
+              <div id="tu-cap-nhat-ho-so" className="card" style={{ padding: "20px 24px", marginTop: 16, borderLeft: "4px solid var(--blue)" }}>
+                <h3 style={{ fontSize: "15px", fontWeight: 750, margin: "0 0 6px" }}>Tự cập nhật hồ sơ cá nhân</h3>
+                <p className="meta" style={{ margin: "0 0 14px", fontSize: "12px" }}>
+                  Bạn có thể tự cập nhật ảnh đại diện, email liên hệ, số điện thoại và lời giới thiệu bản thân.
+                </p>
+                <div style={{ marginBottom: 14 }}>
+                  <MemberAvatarUpload memberId={member.id} />
+                </div>
+                <ApiForm
+                  url={`/api/members/${member.id}`}
+                  method="PATCH"
+                  resetOnSuccess={false}
+                  submit="Lưu thông tin cá nhân"
+                  fields={[
+                    { name: "publicEmail", label: "Email liên hệ", type: "email", defaultValue: member.publicEmail ?? "" },
+                    { name: "publicPhone", label: "Số điện thoại", defaultValue: member.publicPhone ?? "" },
+                    { name: "bio", label: "Giới thiệu bản thân", type: "textarea", defaultValue: member.bio ?? "" },
+                  ]}
+                />
+              </div>
+            )}
           </div>
 
           {/* RIGHT: THAO TÁC QUẢN TRỊ BCS & CƠ CẤU LỚP */}
           <div className="stack" style={{ gap: 16 }}>
-            {/* THAO TÁC QUẢN TRỊ */}
-            <div className="card" style={{ padding: "18px" }}>
-              <h3 style={{ fontSize: "13.5px", fontWeight: 750, display: "flex", alignItems: "center", gap: 7, margin: "0 0 12px" }}>
-                <UserCheck size={16} style={{ color: "var(--blue)" }} />
-                Thao tác Quản trị BCS
-              </h3>
+            {/* THAO TÁC QUẢN TRỊ: CHỈ HIỆN VỚI BAN CÁN SỰ & ADMIN */}
+            {isStaff && (
+              <div className="card" style={{ padding: "18px" }}>
+                <h3 style={{ fontSize: "13.5px", fontWeight: 750, display: "flex", alignItems: "center", gap: 7, margin: "0 0 12px" }}>
+                  <UserCheck size={16} style={{ color: "var(--blue)" }} />
+                  Thao tác Quản trị BCS
+                </h3>
 
-              <div className="stack" style={{ gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ width: "100%", justifyContent: "space-between", background: "var(--blue-50)", color: "var(--blue)", border: 0 }}
-                >
-                  <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
-                    <Mail size={13} /> Gửi thông báo cá nhân
-                  </span>
-                  <span>›</span>
-                </button>
+                <div className="stack" style={{ gap: 8 }}>
+                  <a
+                    href={`mailto:${member.publicEmail || `${member.studentCode?.toLowerCase() ?? "sv"}@st.tvu.edu.vn`}?subject=${encodeURIComponent(`Thông báo học vụ lớp DA26TTNT - ${member.fullName}`)}`}
+                    className="btn btn-sm"
+                    style={{ width: "100%", justifyContent: "space-between", background: "var(--blue-50)", color: "var(--blue)", border: 0 }}
+                  >
+                    <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                      <Mail size={13} /> Gửi thông báo cá nhân
+                    </span>
+                    <span>›</span>
+                  </a>
 
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ width: "100%", justifyContent: "space-between", background: "#f8fafc", border: "1px solid var(--line)" }}
-                >
-                  <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
-                    <FileSpreadsheet size={13} /> Cập nhật đóng quỹ lớp
-                  </span>
-                  <span className="badge green" style={{ padding: "1px 6px" }}>Đã nộp</span>
-                </button>
+                  <div
+                    className="btn btn-sm"
+                    style={{ width: "100%", justifyContent: "space-between", background: "#f8fafc", border: "1px solid var(--line)", cursor: "default" }}
+                  >
+                    <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                      <FileSpreadsheet size={13} /> Cập nhật đóng quỹ lớp
+                    </span>
+                    <span className="badge green" style={{ padding: "1px 6px" }}>Đã nộp</span>
+                  </div>
 
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ width: "100%", justifyContent: "space-between", background: "#f8fafc", border: "1px solid var(--line)" }}
-                >
-                  <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
-                    <Download size={13} /> Xuất phiếu sơ yếu lý lịch (PDF)
-                  </span>
-                  <Download size={12} />
-                </button>
+                  <PrintButton
+                    label="Xuất phiếu sơ yếu lý lịch (PDF)"
+                    className="btn btn-sm"
+                    style={{ width: "100%", justifyContent: "space-between", background: "#f8fafc", border: "1px solid var(--line)" }}
+                    iconSize={13}
+                    showDownloadIcon
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             {/* CƠ CẤU LỚP DA26TTNT */}
             <div className="card" style={{ padding: "16px 18px" }}>
@@ -361,7 +392,7 @@ export default async function MemberDetailPage({ params }: { params: Promise<{ i
             >
               <ChevronLeft size={18} style={{ color: "var(--muted)" }} />
               <div>
-                <span className="meta" style={{ fontSize: "10.5px" }}>SINH VIÊN TRƯỚC ({currentIndex}/27)</span>
+                <span className="meta" style={{ fontSize: "10.5px" }}>SINH VIÊN TRƯỚC ({currentIndex > 0 ? currentIndex : allMembers.length}/{allMembers.length})</span>
                 <strong style={{ display: "block", fontSize: "13.5px" }}>{prevMember.fullName}</strong>
                 <span className="meta" style={{ fontFamily: "var(--mono)", fontSize: "11px" }}>MSSV: {prevMember.studentCode}</span>
               </div>
@@ -377,7 +408,7 @@ export default async function MemberDetailPage({ params }: { params: Promise<{ i
               style={{ padding: "12px 18px", display: "flex", gap: 12, alignItems: "center", justifyContent: "flex-end", textAlign: "right" }}
             >
               <div>
-                <span className="meta" style={{ fontSize: "10.5px" }}>SINH VIÊN SAU ({currentIndex + 2}/27)</span>
+                <span className="meta" style={{ fontSize: "10.5px" }}>SINH VIÊN SAU ({currentIndex < allMembers.length - 1 ? currentIndex + 2 : 1}/{allMembers.length})</span>
                 <strong style={{ display: "block", fontSize: "13.5px" }}>{nextMember.fullName}</strong>
                 <span className="meta" style={{ fontFamily: "var(--mono)", fontSize: "11px" }}>MSSV: {nextMember.studentCode}</span>
               </div>

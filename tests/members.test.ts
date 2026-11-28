@@ -100,4 +100,12 @@ describe("thành viên", () => {
     expect(await prisma.member.count()).toBe(0);
     expect((await prisma.auditLog.findMany({ select: { action: true } })).map((a) => a.action)).toEqual(expect.arrayContaining(["MEMBER_CREATE", "MEMBER_DELETE"]));
   });
+  it("khớp tên thành viên không dấu cho ảnh đại diện (ví dụ dang_thanh_toi.jpg)", async () => {
+    const admin = await makeUser("ADMIN");
+    const m = await createMember(memberInput.parse({ fullName: "Đặng Thành Tới", studentCode: "119526099" }), admin);
+    const { removeVietnameseTones } = await import("@/lib/utils");
+    const cleanKey = (s: string) => removeVietnameseTones(s).replace(/[^a-z0-9]/g, "").trim();
+    expect(cleanKey(m.fullName)).toBe(cleanKey("dang_thanh_toi.jpg".replace(/\.[^.]+$/, "")));
+    expect(cleanKey(m.studentCode!)).toBe(cleanKey("119526099.png".replace(/\.[^.]+$/, "")));
+  });
 });

@@ -4,13 +4,13 @@ import {
   AlertCircle,
   Building,
   Calendar,
-  Copy,
   Download,
   ExternalLink,
   FileText,
   Megaphone,
 } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
+import { CopyEmailButton } from "@/components/page-actions";
 import { requireUser } from "@/lib/auth";
 import { getAdvisor } from "@/lib/services/advisor";
 
@@ -55,10 +55,13 @@ export default async function AdvisorPage() {
             >
               CVHT-DA26-AI
             </span>
-            <button className="btn btn-primary" type="button">
+            <a
+              className="btn btn-primary"
+              href={`mailto:${a?.publicEmail || "vothanhc@da26ttnt.edu.vn"}?subject=${encodeURIComponent("Đăng ký lịch tư vấn học tập - Lớp DA26TTNT")}`}
+            >
               <Calendar size={14} />
               Đặt lịch tư vấn
-            </button>
+            </a>
           </div>
         </div>
 
@@ -143,7 +146,7 @@ export default async function AdvisorPage() {
                   </div>
                   <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 4 }}>
                     <span style={{ fontSize: "12px", fontWeight: 600 }}>{a?.publicEmail || "vothanhc@da26ttnt.edu.vn"}</span>
-                    <Copy size={13} style={{ color: "var(--muted)", cursor: "pointer" }} />
+                    <CopyEmailButton email={a?.publicEmail || "vothanhc@da26ttnt.edu.vn"} />
                   </div>
                 </div>
 

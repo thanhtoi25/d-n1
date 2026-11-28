@@ -34,12 +34,15 @@ describe("thông báo: bản nháp và quyền", () => {
     expect((await list(o1)).total).toBe(1);
     expect((await list(o2)).total).toBe(0);
   });
-  it("ban cán sự không đăng, ghim, công khai được (403)", async () => {
+  it("ban cán sự không ghim, công khai hoặc đăng bài của người khác được (403), nhưng đăng được bài của chính mình", async () => {
+    const admin = await makeUser("ADMIN");
     const officer = await makeUser("CLASS_OFFICER");
     await expect(createAnnouncement(input({ pinned: true }), officer)).rejects.toMatchObject({ status: 403 });
     await expect(createAnnouncement(input({ isPublic: true }), officer)).rejects.toMatchObject({ status: 403 });
-    const a = await createAnnouncement(input(), officer);
-    await expect(transitionAnnouncement(a.id, "publish", officer)).rejects.toMatchObject({ status: 403 });
+    const other = await createAnnouncement(input(), admin);
+    await expect(transitionAnnouncement(other.id, "publish", officer)).rejects.toMatchObject({ status: 403 });
+    const mine = await createAnnouncement(input(), officer);
+    expect((await transitionAnnouncement(mine.id, "publish", officer)).status).toBe("PUBLISHED");
   });
   it("ban cán sự không sửa bài của người khác hoặc bài đã đăng", async () => {
     const admin = await makeUser("ADMIN");

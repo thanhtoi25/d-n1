@@ -17,7 +17,7 @@ export const POST = route<P>("CLASS_OFFICER", async (req, { user, params }) => {
   return transitionAnnouncement(params.id, action, user);
 });
 
-export const DELETE = route<P>("ADMIN", async (_req, { user, params }) => {
+export const DELETE = route<P>("CLASS_OFFICER", async (_req, { user, params }) => {
   await deleteAnnouncement(params.id, user);
   return { deleted: true };
 });

@@ -5,6 +5,7 @@ import { audit } from "@/lib/audit";
 import { hasRole, type SessionUser } from "@/lib/auth";
 import { HttpError, notFound } from "@/lib/api";
 import { sanitizeText, slugify } from "@/lib/text";
+import { storage } from "@/lib/storage";
 
 export const announcementListQuery = z.object({
   q: z.string().trim().max(100).optional(),
@@ -47,6 +48,7 @@ function present(
     isPublic: a.isPublic,
     deadline: a.deadline,
     publishedAt: a.publishedAt,
+    createdAt: a.createdAt,
     updatedAt: a.updatedAt,
     author: a.author.displayName,
     attachments: a.attachments.map(({ id, originalName, mimeType, size }) => ({ id, originalName, mimeType, size })),
@@ -71,7 +73,15 @@ function visibility(viewer: SessionUser): Prisma.AnnouncementWhereInput {
 
 export async function listAnnouncements(query: z.infer<typeof announcementListQuery>, viewer: SessionUser) {
   const and: Prisma.AnnouncementWhereInput[] = [visibility(viewer)];
-  if (query.q) and.push({ OR: [{ title: { contains: query.q, mode: "insensitive" } }, { summary: { contains: query.q, mode: "insensitive" } }] });
+  if (query.q) {
+    const terms = Array.from(new Set([query.q, query.q.toLocaleLowerCase("vi-VN"), query.q.toLocaleUpperCase("vi-VN")]));
+    and.push({
+      OR: terms.flatMap((t) => [
+        { title: { contains: t, mode: "insensitive" as const } },
+        { summary: { contains: t, mode: "insensitive" as const } },
+      ]),
+    });
+  }
   if (query.category) and.push({ category: query.category });
   if (query.status) {
     // Thành viên không được lọc theo trạng thái khác "đã đăng".
@@ -148,14 +158,20 @@ export const transitionSchema = z.object({ action: z.enum(["publish", "archive",
 export async function transitionAnnouncement(id: string, action: Transition, actor: SessionUser) {
   const current = await prisma.announcement.findUnique({ where: { id } });
   if (!current) throw notFound("Không tìm thấy thông báo.");
-  // Đăng/lưu trữ cần quyền quản trị viên cấp; mặc định chỉ ADMIN.
-  if (actor.role !== "ADMIN") throw new HttpError(403, "Chỉ quản trị viên được đăng hoặc lưu trữ thông báo.");
+  if (actor.role !== "ADMIN") {
+    if (!hasRole(actor.role, "CLASS_OFFICER") || current.authorId !== actor.id) {
+      throw new HttpError(403, "Bạn chỉ được đăng hoặc đổi trạng thái thông báo do chính mình tạo.");
+    }
+  }
   const t = transitions[action];
   if (!(t.from as readonly string[]).includes(current.status))
     throw new HttpError(409, "Trạng thái hiện tại không cho phép thao tác này.");
   const a = await prisma.announcement.update({
     where: { id },
-    data: { status: t.to, publishedAt: t.to === "PUBLISHED" ? (current.publishedAt ?? new Date()) : current.publishedAt },
+    data: {
+      status: t.to,
+      publishedAt: t.to === "PUBLISHED" ? (current.publishedAt ?? new Date()) : (t.to === "DRAFT" ? null : current.publishedAt),
+    },
     include,
   });
   await audit(actor.id, `ANNOUNCEMENT_${action.toUpperCase()}`, "Announcement", id);
@@ -163,7 +179,15 @@ export async function transitionAnnouncement(id: string, action: Transition, act
 }
 
 export async function deleteAnnouncement(id: string, actor: SessionUser) {
+  const current = await prisma.announcement.findUnique({ where: { id } });
+  if (!current) throw notFound("Không tìm thấy thông báo.");
+  if (actor.role !== "ADMIN") {
+    if (current.authorId !== actor.id) throw new HttpError(403, "Bạn chỉ được xóa thông báo của mình.");
+    if (current.status !== "DRAFT") throw new HttpError(403, "Ban cán sự chỉ được xóa bản nháp.");
+  }
+  const atts = await prisma.attachment.findMany({ where: { announcementId: id }, select: { storageKey: true } });
   await prisma.announcement.delete({ where: { id } });
+  await Promise.all(atts.map((a) => storage.remove(a.storageKey)));
   await audit(actor.id, "ANNOUNCEMENT_DELETE", "Announcement", id);
 }
 

@@ -3,11 +3,11 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 type Sheet = { name: string; headers: string[] };
-type Row = { row: number; status: "new" | "update" | "skip" | "error"; messages: string[]; data?: { fullName: string; studentCode: string | null } };
+type Row = { row: number; status: "new" | "update" | "skip" | "error"; messages: string[]; data?: { fullName: string; studentCode: string | null; gender?: string | null } };
 type Preview = { results: Row[]; summary: { total: number; new: number; update: number; skip: number; error: number } };
 
-const FIELD_LABELS: Record<string, string> = { fullName: "Họ và tên *", studentCode: "Mã sinh viên", publicEmail: "Email", publicPhone: "Điện thoại", birthDate: "Ngày tháng năm sinh", residence: "Trạng thái cư trú", bio: "Nội dung giới thiệu" };
-const GUESS: Record<string, RegExp> = { fullName: /h[oọ]\s*(v[àa]\s*)?t[eê]n|name/i, studentCode: /m[aã]\s*(sv|sinh)|student|mssv/i, publicEmail: /mail/i, publicPhone: /(đi[eệ]n|dien|phone|sđt|sdt)/i, birthDate: /ng[aà]y\s*sinh|birth|dob/i, residence: /c[uư]\s*tr[uú]|residen/i, bio: /gi[oớ]i\s*thi[eệ]u|bio/i };
+const FIELD_LABELS: Record<string, string> = { fullName: "Họ và tên *", studentCode: "Mã sinh viên", gender: "Giới tính", publicEmail: "Email", publicPhone: "Điện thoại", birthDate: "Ngày tháng năm sinh", residence: "Trạng thái cư trú", bio: "Nội dung giới thiệu" };
+const GUESS: Record<string, RegExp> = { fullName: /h[oọ]\s*(v[àa]\s*)?t[eê]n|name/i, studentCode: /m[aã]\s*(sv|sinh)|student|mssv/i, gender: /gi[oớ]i\s*t[ií]nh|ph[aá]i|gender|sex/i, publicEmail: /mail/i, publicPhone: /(đi[eệ]n|dien|phone|sđt|sdt)/i, birthDate: /ng[aà]y\s*sinh|birth|dob/i, residence: /c[uư]\s*tr[uú]|residen/i, bio: /gi[oớ]i\s*thi[eệ]u|bio/i };
 
 /** Luồng nhập: tải tệp → chọn sheet → ghép cột → xem trước → chính sách trùng → xác nhận. Server kiểm tra lại ở bước xác nhận. */
 export function ImportWizard() {
@@ -60,9 +60,68 @@ export function ImportWizard() {
       <button className="btn btn-primary" disabled={busy || !mapping.fullName} onClick={() => wrap(async () => setPreview(await call("preview")))}>Xem trước và kiểm tra</button></div></section>}
     {preview && <section className="card"><div className="card-head"><h2>3. Kết quả kiểm tra</h2></div><div className="card-body stack">
       <p>{preview.summary.total} dòng · <span className="badge green">{preview.summary.new} mới</span> <span className="badge">{preview.summary.update} cập nhật</span> <span className="badge amber">{preview.summary.skip} bỏ qua</span> <span className="badge red">{preview.summary.error} lỗi</span></p>
-      <div className="table-wrap"><table><thead><tr><th>Dòng</th><th>Họ tên</th><th>Mã SV</th><th>Trạng thái</th><th>Ghi chú</th></tr></thead><tbody>{preview.results.slice(0, 200).map((r) => <tr key={r.row}><td>{r.row}</td><td>{r.data?.fullName ?? "—"}</td><td>{r.data?.studentCode ?? "—"}</td><td>{r.status}</td><td>{r.messages.join(" ")}</td></tr>)}</tbody></table></div>
-      {preview.summary.error > 0 ? <div className="error">Sửa các dòng lỗi trong tệp rồi tải lại trước khi nhập.</div>
-        : <button className="btn btn-primary" disabled={busy || preview.summary.new + preview.summary.update === 0} onClick={() => { if (window.confirm(`Nhập ${preview.summary.new} mới, cập nhật ${preview.summary.update}?`)) wrap(async () => { const r = await call("commit"); setDone(`Đã nhập xong: ${r.summary.new} mới, ${r.summary.update} cập nhật, ${r.summary.skip} bỏ qua.`); setPreview(null); router.refresh(); }); }}>Xác nhận nhập</button>}</div></section>}
+      <div className="table-wrap"><table><thead><tr><th>Dòng</th><th>Họ tên</th><th>Mã SV</th><th>Giới tính</th><th>Trạng thái</th><th>Ghi chú</th></tr></thead><tbody>{preview.results.slice(0, 200).map((r) => <tr key={r.row}><td>{r.row}</td><td>{r.data?.fullName ?? "—"}</td><td>{r.data?.studentCode ?? "—"}</td><td>{r.data?.gender ?? "—"}</td><td>{r.status}</td><td>{r.messages.join(" ")}</td></tr>)}</tbody></table></div>
+      {(() => {
+        const hasInFileDupError = preview.results.some((r) => r.status === "error" && r.messages.every((m) => m.includes("trùng với dòng")));
+        const hasOtherErrors = preview.results.some((r) => r.status === "error" && !r.messages.every((m) => m.includes("trùng với dòng")));
+        const canOverwrite = !hasOtherErrors && (preview.summary.skip > 0 || hasInFileDupError);
+
+        return (
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            {preview.summary.error > 0 && !canOverwrite ? (
+              <div className="error" style={{ flex: 1 }}>Sửa các dòng lỗi trong tệp rồi tải lại trước khi nhập.</div>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy || preview.summary.new + preview.summary.update === 0 || preview.summary.error > 0}
+                onClick={() => {
+                  if (window.confirm(`Nhập ${preview.summary.new} mới, cập nhật ${preview.summary.update}?`))
+                    wrap(async () => {
+                      const r = await call("commit");
+                      setDone(`Đã nhập xong: ${r.summary.new} mới, ${r.summary.update} cập nhật, ${r.summary.skip} bỏ qua.`);
+                      setPreview(null);
+                      router.refresh();
+                    });
+                }}
+              >
+                Xác nhận nhập
+              </button>
+            )}
+
+            {canOverwrite && (
+              <button
+                type="button"
+                className="btn"
+                style={{ background: "var(--blue)", color: "#fff", borderColor: "var(--blue)" }}
+                disabled={busy}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      `Xác nhận VẪN THÊM và GHI ĐÈ dữ liệu mới lên dữ liệu cũ cho các mã sinh viên bị trùng?`
+                    )
+                  )
+                    wrap(async () => {
+                      setPolicy("update");
+                      const r = await call("commit", {
+                        policy: "update",
+                        allowPossibleDuplicates: true,
+                        overwriteInFile: true,
+                      });
+                      setDone(
+                        `Đã ghi đè & nhập thành công: ${r.summary.new} mới, ${r.summary.update} ghi đè cập nhật.`
+                      );
+                      setPreview(null);
+                      router.refresh();
+                    });
+                }}
+              >
+                Vẫn thêm (Ghi đè dữ liệu trước)
+              </button>
+            )}
+          </div>
+        );
+      })()}</div></section>}
     {error && <div className="error" role="alert">{error}</div>}
     {done && <div className="success" role="status">{done}</div>}
   </div>;

@@ -11,13 +11,14 @@ import { ImportWizard } from "@/components/import-wizard";
 import { GradeImport } from "@/components/grade-import";
 import { MemberAvatarUpload } from "@/components/member-avatar-upload";
 import { PageHead } from "@/components/page-head";
-import { UploadButton } from "@/components/upload-button";
+import { BatchAvatarImport } from "@/components/batch-avatar-import";
+import { AnnouncementComposer } from "@/components/announcement-composer";
+import { AnnouncementListManager } from "@/components/announcement-list-manager";
 import { requireRole } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { listAccounts } from "@/lib/services/accounts";
 import { getAdvisor, listPositions } from "@/lib/services/advisor";
 import { listMembers } from "@/lib/services/members";
-import { formatDate } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +48,27 @@ export default async function AdminSection({ params }: { params: Promise<{ secti
   return <AppShell active="/quan-tri"><div className="content">
     <Link href="/quan-tri" className="eyebrow"><ArrowLeft size={12}/> Quay lại tổng quan</Link>
     <PageHead title={item.title} description={item.description}/>
+    <div className="tabs" style={{ marginBottom: 20 }}>
+      <Link href="/quan-tri" className={`tab ${section === "thong-bao" ? "active" : ""}`} style={section !== "thong-bao" ? { background: "#fff" } : undefined}>
+        <span>Soạn thảo & Đăng thông báo</span>
+      </Link>
+      {user.role === "ADMIN" && (
+        <>
+          <Link href="/quan-tri/thanh-vien" className={`tab ${section === "thanh-vien" ? "active" : ""}`} style={section !== "thanh-vien" ? { background: "#fff" } : undefined}>
+            <span>Quản lý thành viên & Vai trò</span>
+          </Link>
+          <Link href="/quan-tri/ban-can-su" className={`tab ${section === "ban-can-su" ? "active" : ""}`} style={section !== "ban-can-su" ? { background: "#fff" } : undefined}>
+            <span>Cấu hình & Phân quyền BCS</span>
+          </Link>
+          <Link href="/quan-tri/co-van" className={`tab ${section === "co-van" ? "active" : ""}`} style={section !== "co-van" ? { background: "#fff" } : undefined}>
+            <span>Cố vấn học tập</span>
+          </Link>
+          <Link href="/quan-tri/tai-khoan" className={`tab ${section === "tai-khoan" ? "active" : ""}`} style={section !== "tai-khoan" ? { background: "#fff" } : undefined}>
+            <span>Tài khoản & Quyền</span>
+          </Link>
+        </>
+      )}
+    </div>
     {section === "thanh-vien" && <Members/>}
     {section === "ban-can-su" && <Positions/>}
     {section === "co-van" && <Advisor/>}
@@ -58,9 +80,10 @@ export default async function AdminSection({ params }: { params: Promise<{ secti
 async function Members() {
   const admin = await requireRole("ADMIN");
   const data = await listMembers({ page: 1, pageSize: 100 }, admin);
-  return <div className="stack">
+  return <div className="stack" style={{ gap: 20 }}>
     <DetailsAutoClose/>
     <AddMemberBox/>
+    <BatchAvatarImport/>
     <section className="card excel-guide">
       <div className="card-head"><div><h2>Nhập thành viên từ Excel</h2><p className="meta">Tiện ích nhập file được đặt trong quản lý thành viên; không còn là một mục quản trị riêng.</p></div></div>
       <div className="card-body stack">
@@ -68,6 +91,7 @@ async function Members() {
         <div className="table-wrap"><table><thead><tr><th>Tên cột gợi ý</th><th>Bắt buộc</th><th>Định dạng và ví dụ</th></tr></thead><tbody>
           <tr><td>Họ và tên</td><td>Có</td><td>Văn bản — Nguyễn Văn An</td></tr>
           <tr><td>Mã sinh viên</td><td>Không</td><td>Văn bản, duy nhất — 00123456 (định dạng Text để giữ số 0 đầu)</td></tr>
+          <tr><td>Giới tính</td><td>Không</td><td>Văn bản — Nam / Nữ</td></tr>
           <tr><td>Email</td><td>Không</td><td>Email hợp lệ — an.nguyen@example.com</td></tr>
           <tr><td>Điện thoại</td><td>Không</td><td>Văn bản — 0901234567</td></tr>
           <tr><td>Ngày tháng năm sinh</td><td>Không</td><td>dd/mm/yyyy — 01/08/2008</td></tr>
@@ -103,17 +127,18 @@ async function Members() {
       </div>
     </section>
     <section className="card"><div className="card-head"><h2>Danh sách ({data.total})</h2></div>
-      {data.items.length === 0 ? <EmptyState title="Chưa có thành viên" detail="Thêm thủ công hoặc nhập từ Excel/CSV."/> : <div className="table-wrap"><table><thead><tr><th>Ảnh</th><th>Mã SV</th><th>Họ tên</th><th>Chức vụ / Ban cán sự</th><th>Tài khoản</th><th>Quản lý</th></tr></thead><tbody>
+      {data.items.length === 0 ? <EmptyState title="Chưa có thành viên" detail="Thêm thủ công hoặc nhập từ Excel/CSV."/> : <div className="table-wrap"><table><thead><tr><th>Ảnh</th><th>Mã SV</th><th>Họ tên</th><th>Giới tính</th><th>Chức vụ / Ban cán sự</th><th>Tài khoản</th><th>Quản lý</th></tr></thead><tbody>
         {data.items.map((m) => <tr key={m.id}>
           <td>{m.avatarUrl ? <Image unoptimized className="member-avatar" src={m.avatarUrl} alt={`Ảnh ${m.fullName}`} width={44} height={44}/> : <span className="member-avatar member-avatar-empty">{m.fullName.trim().charAt(0).toUpperCase()}</span>}</td>
           <td>{m.studentCode ?? "—"}</td><td><strong>{m.fullName}</strong><div className="meta">{m.publicEmail ?? m.publicPhone ?? "Chưa có liên hệ công khai"}</div></td>
+          <td>{m.gender ?? (m.fullName.includes("Vy") || m.fullName.includes("Thy") ? "Nữ" : "Nam")}</td>
           <td>{m.positions.length ? <div className="position-chips">{m.positions.map((p) => <span className="badge" key={p.id}>{p.title}</span>)}</div> : <span className="meta">Thành viên</span>}</td>
           <td>{"hasAccount" in m && m.hasAccount ? "Có" : "Chưa có"}</td>
           <td><details className="member-editor"><summary className="btn btn-sm">Chỉnh sửa</summary><div className="member-editor-panel stack">
             <div style={{ display: "flex", justifyContent: "flex-end" }}><CloseDetailsButton label="✕ Đóng"/></div>
             <div><h3>Ảnh đại diện</h3><p className="meta">PNG hoặc JPEG, tối đa 5 MB.</p><MemberAvatarUpload memberId={m.id}/></div>
             <div><h3>Thông tin thành viên</h3><ApiForm url={`/api/members/${m.id}`} method="PATCH" resetOnSuccess={false} closeDetailsOnSuccess submit="Lưu thay đổi" fields={[
-              { name: "fullName", label: "Họ và tên", required: true, defaultValue: m.fullName }, { name: "studentCode", label: "Mã sinh viên", defaultValue: m.studentCode ?? "" }, { name: "publicEmail", label: "Email công khai", type: "email", defaultValue: m.publicEmail ?? "" }, { name: "publicPhone", label: "Điện thoại công khai", defaultValue: m.publicPhone ?? "" }, { name: "bio", label: "Giới thiệu", type: "textarea", defaultValue: m.bio ?? "" }, { name: "birthDate", label: "Ngày sinh (dd/mm/yyyy)", defaultValue: m.birthDate ?? "" }, { name: "residence", label: "Trạng thái cư trú", defaultValue: m.residence ?? "" }]}/></div>
+              { name: "fullName", label: "Họ và tên", required: true, defaultValue: m.fullName }, { name: "studentCode", label: "Mã sinh viên", defaultValue: m.studentCode ?? "" }, { name: "gender", label: "Giới tính", type: "select", defaultValue: m.gender ?? (m.fullName.includes("Vy") || m.fullName.includes("Thy") ? "Nữ" : "Nam"), options: [{ value: "Nam", label: "Nam" }, { value: "Nữ", label: "Nữ" }] }, { name: "publicEmail", label: "Email công khai", type: "email", defaultValue: m.publicEmail ?? "" }, { name: "publicPhone", label: "Điện thoại công khai", defaultValue: m.publicPhone ?? "" }, { name: "bio", label: "Giới thiệu", type: "textarea", defaultValue: m.bio ?? "" }, { name: "birthDate", label: "Ngày sinh (dd/mm/yyyy)", defaultValue: m.birthDate ?? "" }, { name: "residence", label: "Trạng thái cư trú", defaultValue: m.residence ?? "" }]}/></div>
             <div><h3>Điểm chuyên cần & khen thưởng (admin nhập)</h3><ApiForm url={`/api/members/${m.id}`} method="PATCH" resetOnSuccess={false} closeDetailsOnSuccess submit="Lưu điểm" fields={[
               { name: "attendanceScore", label: "Điểm chuyên cần (0–10)", defaultValue: m.attendanceScore?.toString() ?? "" }, { name: "rewardScore", label: "Điểm khen thưởng (0–10)", defaultValue: m.rewardScore?.toString() ?? "" }]}/></div>
             <div><h3>Phân công ban cán sự</h3><ApiForm url="/api/positions" closeDetailsOnSuccess submit="Gán chức vụ" fields={[
@@ -144,22 +169,36 @@ async function Advisor() {
 }
 
 async function Announcements({ isAdmin, userId }: { isAdmin: boolean; userId: string }) {
-  const list = await prisma.announcement.findMany({ where: isAdmin ? {} : { authorId: userId }, include: { attachments: true, _count: { select: { reads: true } } }, orderBy: { createdAt: "desc" }, take: 100 });
-  const label = { DRAFT: "Bản nháp", PUBLISHED: "Đã đăng", ARCHIVED: "Lưu trữ" } as const;
-  return <div className="stack">
-    <section className="card"><div className="card-head"><h2>Soạn thông báo (lưu thành bản nháp)</h2></div><div className="card-body"><ApiForm url="/api/announcements" submit="Lưu bản nháp" fields={[
-      { name: "title", label: "Tiêu đề", required: true }, { name: "summary", label: "Tóm tắt" }, { name: "content", label: "Nội dung", type: "textarea", required: true },
-      { name: "category", label: "Loại", required: true, placeholder: "Học vụ, Hoạt động..." }, { name: "importance", label: "Mức độ", type: "select", required: true, defaultValue: "NORMAL", options: [{ value: "NORMAL", label: "Bình thường" }, { value: "IMPORTANT", label: "Quan trọng" }, { value: "URGENT", label: "Khẩn" }] },
-      { name: "deadline", label: "Hạn thực hiện", type: "datetime-local" }, ...(isAdmin ? [{ name: "pinned", label: "Ghim", type: "checkbox" as const }, { name: "isPublic", label: "Công khai cho khách", type: "checkbox" as const }] : [])]}/></div></section>
-    <section className="card"><div className="card-head"><h2>Thông báo ({list.length})</h2></div>{list.length === 0 ? <EmptyState title="Chưa có thông báo" detail="Soạn thông báo đầu tiên ở trên."/> : <div className="table-wrap"><table><thead><tr><th>Tiêu đề</th><th>Trạng thái</th><th>Đã đọc</th><th>Thao tác</th></tr></thead><tbody>
-      {list.map((a) => <tr key={a.id}><td><Link className="link" href={`/thong-bao/${a.id}`}>{a.title}</Link>{a.pinned && <span className="badge">Ghim</span>}<div className="meta">{formatDate(a.createdAt)} · {a.attachments.length} file</div></td><td>{label[a.status]}</td><td>{a._count.reads}</td>
-        <td><div className="row-actions">
-          {(isAdmin || a.status === "DRAFT") && <UploadButton announcementId={a.id}/>}
-          {isAdmin && a.status !== "PUBLISHED" && <ApiButton url={`/api/announcements/${a.id}`} body={{ action: "publish" }} label="Đăng" confirm="Đăng thông báo này cho mọi người?"/>}
-          {isAdmin && a.status === "PUBLISHED" && <><ApiButton url={`/api/announcements/${a.id}`} body={{ action: "archive" }} label="Lưu trữ"/><ApiButton url={`/api/announcements/${a.id}`} body={{ action: "unpublish" }} label="Gỡ về nháp"/></>}
-          {isAdmin && <ApiButton url={`/api/announcements/${a.id}`} method="PATCH" body={{ pinned: !a.pinned }} label={a.pinned ? "Bỏ ghim" : "Ghim"}/>}
-          {isAdmin && <ApiButton url={`/api/announcements/${a.id}`} method="DELETE" label="Xóa" danger confirm="Xóa thông báo và file đính kèm? Không thể hoàn tác."/>}
-        </div></td></tr>)}</tbody></table></div>}</section></div>;
+  const list = await prisma.announcement.findMany({
+    where: isAdmin ? {} : { authorId: userId },
+    include: {
+      author: { select: { displayName: true } },
+      attachments: { select: { id: true, originalName: true, mimeType: true, size: true } },
+      _count: { select: { reads: true } },
+    },
+    orderBy: [{ pinned: "desc" }, { createdAt: "desc" }],
+    take: 100,
+  });
+
+  return (
+    <div className="stack" style={{ gap: 24 }}>
+      <section className="card" style={{ padding: "24px 28px" }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 20 }}>
+          <span style={{ width: 4, height: 20, background: "var(--blue)", borderRadius: 2 }} />
+          <h2 style={{ fontSize: "16px", fontWeight: 800, margin: 0 }}>
+            Soạn thảo & Đăng thông báo học vụ tức thì
+          </h2>
+        </div>
+        <AnnouncementComposer isAdmin={isAdmin} />
+      </section>
+
+      <AnnouncementListManager
+        initialAnnouncements={list}
+        isAdmin={isAdmin}
+        currentUserId={userId}
+      />
+    </div>
+  );
 }
 
 async function Accounts({ selfId }: { selfId: string }) {

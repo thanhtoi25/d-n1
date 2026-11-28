@@ -77,7 +77,7 @@ export default async function HomePage() {
                 <Users size={22} />
               </span>
               <div>
-                <strong>{d.members ?? 27}</strong>
+                <strong>{String(d.members).padStart(2, "0")}</strong>
                 <span className="label">Thành viên chính thức</span>
               </div>
             </div>
@@ -87,8 +87,8 @@ export default async function HomePage() {
                 <ShieldCheck size={22} />
               </span>
               <div>
-                <strong>03</strong>
-                <span className="label">Ban cán sự (1 Trưởng, 2 Phó)</span>
+                <strong>{String(d.officerCount).padStart(2, "0")}</strong>
+                <span className="label">Ban cán sự lớp</span>
               </div>
             </div>
 
@@ -97,8 +97,8 @@ export default async function HomePage() {
                 <GraduationCap size={22} />
               </span>
               <div>
-                <strong>01</strong>
-                <span className="label">{d.advisor?.fullName ?? "Thầy Võ Thành C (CVHT)"}</span>
+                <strong>{d.advisor ? "01" : "00"}</strong>
+                <span className="label">{d.advisor?.fullName ?? "Chưa cập nhật CVHT"}</span>
               </div>
             </div>
 
@@ -107,7 +107,7 @@ export default async function HomePage() {
                 <Megaphone size={22} />
               </span>
               <div>
-                <strong>{String(d.totalPublished || 4).padStart(2, "0")}</strong>
+                <strong>{String(d.totalPublished).padStart(2, "0")}</strong>
                 <span className="label">Thông báo đang phát hành</span>
               </div>
             </div>
@@ -149,7 +149,7 @@ export default async function HomePage() {
                   <div className="bottom">
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                       <UserCheck size={14} style={{ color: "var(--blue)" }} />
-                      Người đăng: <b>Ban cán sự lớp</b>
+                      Người đăng: <b>{pinnedNotice.author?.displayName || "Ban cán sự lớp"}</b>
                     </span>
                     <Link href={`/thong-bao/${pinnedNotice.id}`} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                       Xem chi tiết học phần & nộp file <ChevronRight size={14} />
@@ -157,30 +157,8 @@ export default async function HomePage() {
                   </div>
                 </div>
               ) : (
-                <div className="feature">
-                  <div className="top">
-                    <div style={{ display: "flex", gap: 6 }}>
-                      <span className="badge red">
-                        <Pin size={11} /> Đã ghim
-                      </span>
-                      <span className="badge dark">! Quan trọng</span>
-                    </div>
-                    <span className="date">Đăng ngày 11/09/2026</span>
-                  </div>
-                  <h3>Thông báo nộp bài tập lớn và ghi điểm quá trình học phần &quot;Nhập môn ngành Trí tuệ nhân tạo (220284) - 2 tín chỉ&quot;</h3>
-                  <p>
-                    Yêu cầu tất cả 27 sinh viên nộp báo cáo nhóm đợt 1 và link mã nguồn GitHub trước 23:59 ngày 25/09/2026. Bảng
-                    điểm danh và điểm cộng quá trình sẽ được tổng hợp chính thức trên cổng để phản hồi trước khi gửi về Khoa.
-                  </p>
-                  <div className="bottom">
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                      <UserCheck size={14} style={{ color: "var(--blue)" }} />
-                      Người đăng: <b>Ban cán sự lớp</b>
-                    </span>
-                    <Link href="/thong-bao" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                      Xem chi tiết học phần & nộp file <ChevronRight size={14} />
-                    </Link>
-                  </div>
+                <div className="card" style={{ padding: "20px", color: "var(--muted)", fontSize: "13px" }}>
+                  Hiện chưa có thông báo quan trọng nào được ghim.
                 </div>
               )}
             </div>
@@ -189,7 +167,7 @@ export default async function HomePage() {
             <div className="card" style={{ padding: "16px 20px" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
                 <strong style={{ fontSize: "13.5px" }}>Danh sách thông báo mới nhất</strong>
-                <span className="meta">{d.latest.length || 3} bản ghi</span>
+                <span className="meta">{d.latest.length} bản ghi</span>
               </div>
 
               <div>
@@ -208,7 +186,7 @@ export default async function HomePage() {
                       <div className="main">
                         <h3>{a.title}</h3>
                         <small>
-                          Đăng bởi: <b>Ban cán sự</b> · {formatDate(a.publishedAt)}
+                          Đăng bởi: <b>{a.author?.displayName || "Ban cán sự"}</b> · {formatDate(a.publishedAt)}
                         </small>
                       </div>
                       <span className="badge outline" style={{ fontSize: 10.5 }}>
@@ -218,47 +196,9 @@ export default async function HomePage() {
                     </Link>
                   ))
                 ) : (
-                  <>
-                    <Link href="/thong-bao" className="list-row">
-                      <div className="icon-box">
-                        <Calendar size={17} />
-                      </div>
-                      <div className="main">
-                        <h3>Lịch sinh hoạt lớp định kỳ tháng 09/2026</h3>
-                        <small>
-                          Đăng bởi: <b>Thạch Ngọc Tiến</b> (Lớp trưởng)
-                        </small>
-                      </div>
-                      <span className="badge outline">Lịch sinh hoạt</span>
-                      <ChevronRight size={15} className="chev" />
-                    </Link>
-                    <Link href="/thong-bao" className="list-row">
-                      <div className="icon-box green">
-                        <GraduationCap size={17} />
-                      </div>
-                      <div className="main">
-                        <h3>Đăng ký tham gia nhóm đề tài học thuật AI Hackathon 2026</h3>
-                        <small>
-                          Đăng bởi: <b>Lâm Tuấn Kiệt</b> (Lớp phó học tập)
-                        </small>
-                      </div>
-                      <span className="badge outline">Học tập</span>
-                      <ChevronRight size={15} className="chev" />
-                    </Link>
-                    <Link href="/thong-bao" className="list-row">
-                      <div className="icon-box violet">
-                        <Megaphone size={17} />
-                      </div>
-                      <div className="main">
-                        <h3>Kế hoạch phong trào văn thể mỹ chào tân sinh viên DA26TTNT</h3>
-                        <small>
-                          Đăng bởi: <b>Trần Thị Tường Vy</b> (Lớp phó phong trào)
-                        </small>
-                      </div>
-                      <span className="badge outline">Hoạt động lớp</span>
-                      <ChevronRight size={15} className="chev" />
-                    </Link>
-                  </>
+                  <p className="meta" style={{ margin: "8px 0" }}>
+                    Chưa có thông báo nào được phát hành.
+                  </p>
                 )}
               </div>
             </div>
@@ -274,27 +214,34 @@ export default async function HomePage() {
 
               <div className="grid-2">
                 {/* TỶ LỆ HOÀN THÀNH HỒ SƠ */}
-                <div className="card" style={{ padding: "18px 20px" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-                    <strong style={{ fontSize: "13px" }}>Tỷ lệ hoàn thành hồ sơ sinh viên</strong>
-                    <span style={{ fontSize: "12px", fontWeight: 750, color: "var(--green)" }}>100%</span>
-                  </div>
+                {(() => {
+                  const pct = d.members > 0 ? Math.round((d.completedProfiles / d.members) * 100) : 0;
+                  return (
+                    <div className="card" style={{ padding: "18px 20px" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                        <strong style={{ fontSize: "13px" }}>Tỷ lệ hoàn thành hồ sơ sinh viên</strong>
+                        <span style={{ fontSize: "12px", fontWeight: 750, color: "var(--green)" }}>{pct}%</span>
+                      </div>
 
-                  <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-                    <div className="progress-ring" style={{ "--p": 100 } as React.CSSProperties} />
-                    <div>
-                      <strong style={{ fontSize: "20px" }}>27 / 27</strong>
-                      <span className="meta" style={{ display: "block" }}>
-                        Đã xác nhận lý lịch
-                      </span>
+                      <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+                        <div className="progress-ring" style={{ "--p": pct } as React.CSSProperties} />
+                        <div>
+                          <strong style={{ fontSize: "20px" }}>
+                            {d.completedProfiles} / {d.members}
+                          </strong>
+                          <span className="meta" style={{ display: "block" }}>
+                            Đã xác nhận lý lịch
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="kv-foot">
+                        <span>Trạng thái: {d.members > 0 && d.completedProfiles === d.members ? "Hoàn tất" : "Đang cập nhật"}</span>
+                        <b>{d.members > 0 ? "Hợp lệ" : "Chưa có dữ liệu"}</b>
+                      </div>
                     </div>
-                  </div>
-
-                  <div className="kv-foot">
-                    <span>Trạng thái: Hoàn tất</span>
-                    <b>Hợp lệ</b>
-                  </div>
-                </div>
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -375,33 +322,9 @@ export default async function HomePage() {
                     </div>
                   ))
                 ) : (
-                  <>
-                    <div className="person-row">
-                      <span className="avatar">TT</span>
-                      <div>
-                        <strong>Thạch Ngọc Tiến</strong>
-                        <small>Lớp trưởng • Điều hành chung</small>
-                      </div>
-                    </div>
-                    <div className="person-row">
-                      <span className="avatar" style={{ background: "var(--green-50)", color: "var(--green)" }}>
-                        LK
-                      </span>
-                      <div>
-                        <strong>Lâm Tuấn Kiệt</strong>
-                        <small>Lớp phó học tập • Quản lý học vụ</small>
-                      </div>
-                    </div>
-                    <div className="person-row">
-                      <span className="avatar" style={{ background: "var(--violet-50)", color: "#4b3fb8" }}>
-                        TV
-                      </span>
-                      <div>
-                        <strong>Trần Thị Tường Vy</strong>
-                        <small>Lớp phó phong trào • Văn thể mỹ</small>
-                      </div>
-                    </div>
-                  </>
+                  <p className="meta" style={{ margin: "6px 0" }}>
+                    Chưa phân công Ban cán sự.
+                  </p>
                 )}
               </div>
             </div>

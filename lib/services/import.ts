@@ -10,7 +10,7 @@ export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 const MAX_ROWS = 2000;
 const ALLOWED_EXT = /\.(xlsx|xls|csv)$/i;
 
-export const FIELDS = ["fullName", "studentCode", "publicEmail", "publicPhone", "birthDate", "residence", "bio"] as const;
+export const FIELDS = ["fullName", "studentCode", "gender", "publicEmail", "publicPhone", "birthDate", "residence", "bio"] as const;
 export type Field = (typeof FIELDS)[number];
 
 export const importOptions = z.object({
@@ -18,6 +18,7 @@ export const importOptions = z.object({
   mapping: z.partialRecord(z.enum(FIELDS), z.string().max(200)),
   policy: z.enum(["skip", "update"]).default("skip"),
   allowPossibleDuplicates: z.boolean().default(false),
+  overwriteInFile: z.boolean().default(false),
 });
 
 export async function readWorkbook(file: File) {
@@ -56,11 +57,20 @@ type RowResult = {
   row: number;
   status: "new" | "update" | "skip" | "error";
   messages: string[];
-  data?: { fullName: string; studentCode: string | null; publicEmail: string | null; publicPhone: string | null; birthDate: string | null; residence: string | null; bio: string | null };
+  data?: { fullName: string; studentCode: string | null; gender: string | null; publicEmail: string | null; publicPhone: string | null; birthDate: string | null; residence: string | null; bio: string | null };
   existingId?: string;
 };
 
 const emailOk = z.email();
+
+/** Chuẩn hóa giới tính về "Nam" hoặc "Nữ" (nhận Nam/Nữ/Nu/Male/Female/M/F). */
+export function normalizeGender(raw: string): "Nam" | "Nữ" | null | undefined {
+  const s = raw.trim().toLowerCase();
+  if (!s) return null;
+  if (["nam", "male", "m", "1"].includes(s)) return "Nam";
+  if (["nữ", "nu", "female", "f", "0"].includes(s)) return "Nữ";
+  return undefined;
+}
 
 /** Chuẩn hóa ngày sinh về dd/mm/yyyy (nhận dd/mm/yyyy, dd-mm-yyyy, yyyy-mm-dd, m/d/yy của Excel). */
 function normalizeDate(raw: string): string | null | undefined {
@@ -68,7 +78,12 @@ function normalizeDate(raw: string): string | null | undefined {
   let d: number, m: number, y: number;
   let x = raw.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
   if (x) { y = +x[1]; m = +x[2]; d = +x[3]; }
-  else if ((x = raw.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/))) { d = +x[1]; m = +x[2]; y = +x[3]; if (y < 100) y += y > 50 ? 1900 : 2000; }
+  else if ((x = raw.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/))) {
+    d = +x[1]; m = +x[2]; y = +x[3];
+    if (y < 100) y += y > 50 ? 1900 : 2000;
+    // Nếu Excel format ngày theo chuẩn Mỹ m/d/yy (ví dụ 7/25/05), tự động đảo lại thành d=25, m=7
+    if (m > 12 && d <= 12) { const tmp = d; d = m; m = tmp; }
+  }
   else return undefined;
   const dt = new Date(y, m - 1, d);
   if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return undefined;
@@ -94,12 +109,14 @@ export async function analyze(rows: Record<string, unknown>[], opts: Opts) {
     const messages: string[] = [];
     const fullName = sanitizeText(get(r, "fullName")).replace(/\s+/g, " ");
     const studentCode = normalizeStudentCode(get(r, "studentCode"));
+    const gender = normalizeGender(get(r, "gender"));
     const email = get(r, "publicEmail");
     const phone = sanitizeText(get(r, "publicPhone"));
     const birthDate = normalizeDate(get(r, "birthDate"));
     const residence = sanitizeText(get(r, "residence"));
     const bio = sanitizeText(get(r, "bio"));
 
+    if (gender === undefined) messages.push("Giới tính không hợp lệ (Nam hoặc Nữ).");
     if (birthDate === undefined) messages.push("Ngày sinh không hợp lệ (dd/mm/yyyy).");
     if (residence.length > 120) messages.push("Trạng thái cư trú quá dài.");
     if (bio.length > 1000) messages.push("Nội dung giới thiệu quá 1000 ký tự.");
@@ -109,12 +126,12 @@ export async function analyze(rows: Record<string, unknown>[], opts: Opts) {
     if (phone && !/^[0-9+().\-\s]{6,30}$/.test(phone)) messages.push("Số điện thoại không hợp lệ.");
     if (studentCode) {
       const first = seenCodes.get(studentCode);
-      if (first) messages.push(`Mã sinh viên trùng với dòng ${first} trong tệp.`);
+      if (first && !opts.overwriteInFile) messages.push(`Mã sinh viên trùng với dòng ${first} trong tệp.`);
       else seenCodes.set(studentCode, row);
     }
     if (messages.length) return { row, status: "error", messages } as RowResult;
 
-    const data = { fullName, studentCode, publicEmail: email || null, publicPhone: phone || null, birthDate: birthDate ?? null, residence: residence || null, bio: bio || null };
+    const data = { fullName, studentCode, gender: gender ?? null, publicEmail: email || null, publicPhone: phone || null, birthDate: birthDate ?? null, residence: residence || null, bio: bio || null };
     if (studentCode && existingByCode.has(studentCode)) {
       return opts.policy === "update"
         ? { row, status: "update", messages: ["Trùng mã sinh viên trong CSDL — sẽ cập nhật."], data, existingId: existingByCode.get(studentCode) }
@@ -142,8 +159,17 @@ export async function commit(file: File, rows: Record<string, unknown>[], opts: 
       for (const r of results) {
         if (!r.data) continue;
         const base = { ...r.data, searchName: normalizeSearch(r.data.fullName) };
-        if (r.status === "new") await tx.member.create({ data: base });
-        else if (r.status === "update" && r.existingId) {
+        if (r.status === "new") {
+          if (opts.overwriteInFile && base.studentCode) {
+            const existing = await tx.member.findUnique({ where: { studentCode: base.studentCode }, select: { id: true } });
+            if (existing) {
+              const patch = Object.fromEntries(Object.entries(base).filter(([, v]) => v !== null));
+              await tx.member.update({ where: { id: existing.id }, data: patch });
+              continue;
+            }
+          }
+          await tx.member.create({ data: base });
+        } else if (r.status === "update" && r.existingId) {
           // Khi cập nhật: cột để trống trong tệp không xóa dữ liệu đã có.
           const patch = Object.fromEntries(Object.entries(base).filter(([, v]) => v !== null));
           await tx.member.update({ where: { id: r.existingId }, data: patch });

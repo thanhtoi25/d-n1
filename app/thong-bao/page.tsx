@@ -3,48 +3,86 @@ import {
   Bell,
   BookOpen,
   Calendar,
-  Check,
   CheckCircle,
   Clock,
   Download,
   FileSpreadsheet,
   FileText,
   Megaphone,
+  Paperclip,
   Pin,
   Search,
-  Share2,
   SlidersHorizontal,
 } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
+import { RichText } from "@/components/rich-text";
+import { NoticeInteractionBar } from "@/components/notice-interaction-bar";
 import { requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { announcementListQuery, listAnnouncements } from "@/lib/services/announcements";
+import {
+  announcementListQuery,
+  getAnnouncement,
+  listAnnouncements,
+} from "@/lib/services/announcements";
 import { formatDate, initials } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
+
+function formatFileSize(bytes: number) {
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
 
 export default async function AnnouncementsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const user = await requireUser("/thong-bao");
   const sp = await searchParams;
   const q = sp.q || "";
   const cat = sp.cat || "all"; // all | study | schedule | activity | other
+  const tag = sp.tag || ""; // "" | pinned | important | new
+  const sort = sp.sort || "newest"; // newest | oldest
   const selectedId = sp.id;
 
   const query = announcementListQuery.parse({
     q: q || undefined,
-    category: undefined,
+    status: "PUBLISHED",
     page: 1,
-    pageSize: 30,
+    pageSize: 50,
   });
 
-  const [data, pinnedCount] = await Promise.all([
+  const [rawData, pinnedCount, memberCount] = await Promise.all([
     listAnnouncements(query, user),
     prisma.announcement.count({ where: { status: "PUBLISHED", pinned: true } }),
+    prisma.member.count(),
   ]);
 
+  let filteredItems = rawData.items;
+  if (cat !== "all") {
+    filteredItems = filteredItems.filter((a) => {
+      const c = a.category.toLowerCase();
+      if (cat === "study") return c.includes("học tập") || c.includes("lịch thi");
+      if (cat === "schedule") return c.includes("lịch sinh hoạt") || c.includes("sinh hoạt");
+      if (cat === "activity") return c.includes("hoạt động") || c.includes("phong trào");
+      if (cat === "other") return c.includes("học bổng") || c.includes("học vụ") || c.includes("khác");
+      return true;
+    });
+  }
+  if (tag === "pinned") filteredItems = filteredItems.filter((a) => a.pinned);
+  else if (tag === "important") filteredItems = filteredItems.filter((a) => a.importance !== "NORMAL");
+  else if (tag === "new") filteredItems = filteredItems.filter((a) => a.isNew);
+
+  if (sort === "oldest") {
+    filteredItems = [...filteredItems].reverse();
+  }
+
+  const data = { ...rawData, items: filteredItems };
+
   // Selected announcement for the right detail panel
-  const selectedNotice =
+  const selectedSummary =
     (selectedId ? data.items.find((a) => a.id === selectedId) : null) || data.items[0] || null;
+
+  const selectedNotice = selectedSummary
+    ? await getAnnouncement(selectedSummary.id, user).catch(() => null)
+    : null;
 
   return (
     <AppShell active="/thong-bao">
@@ -69,15 +107,15 @@ export default async function AnnouncementsPage({ searchParams }: { searchParams
               <Pin size={18} />
               <div>
                 <small>ĐANG GHIM</small>
-                <strong>{String(pinnedCount || 1).padStart(2, "0")} Thông báo</strong>
+                <strong>{String(pinnedCount || 0).padStart(2, "0")} Thông báo</strong>
               </div>
             </div>
 
             <div className="kpi" style={{ background: "var(--green-50)" }}>
               <CheckCircle size={18} style={{ color: "var(--green)" }} />
               <div>
-                <small style={{ color: "var(--green)" }}>ĐÃ XÁC NHẬN</small>
-                <strong style={{ color: "var(--green)" }}>28/29 SV</strong>
+                <small style={{ color: "var(--green)" }}>SĨ SỐ HIỆN TẠI</small>
+                <strong style={{ color: "var(--green)" }}>{memberCount} SV</strong>
               </div>
             </div>
           </div>
@@ -112,29 +150,45 @@ export default async function AnnouncementsPage({ searchParams }: { searchParams
               <span className="meta" style={{ fontSize: "11px", fontWeight: 700 }}>
                 Nhãn lọc:
               </span>
-              <span className="chip">
+              <Link
+                href={`/thong-bao?cat=${cat}${tag === "pinned" ? "" : "&tag=pinned"}${q ? `&q=${encodeURIComponent(q)}` : ""}`}
+                className={`chip ${tag === "pinned" ? "active" : ""}`}
+              >
                 <Pin size={12} /> Đã ghim
-              </span>
-              <span className="chip" style={{ color: "var(--red)" }}>
+              </Link>
+              <Link
+                href={`/thong-bao?cat=${cat}${tag === "important" ? "" : "&tag=important"}${q ? `&q=${encodeURIComponent(q)}` : ""}`}
+                className={`chip ${tag === "important" ? "active" : ""}`}
+                style={{ color: "var(--red)" }}
+              >
                 ! Quan trọng
-              </span>
-              <span className="chip" style={{ color: "var(--blue)" }}>
+              </Link>
+              <Link
+                href={`/thong-bao?cat=${cat}${tag === "new" ? "" : "&tag=new"}${q ? `&q=${encodeURIComponent(q)}` : ""}`}
+                className={`chip ${tag === "new" ? "active" : ""}`}
+                style={{ color: "var(--blue)" }}
+              >
                 ● Mới
-              </span>
+              </Link>
             </div>
           </div>
 
           <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
             <form action="/thong-bao" style={{ flex: 1 }}>
               <input type="hidden" name="cat" value={cat} />
+              {tag && <input type="hidden" name="tag" value={tag} />}
               <div className="search" style={{ width: "100%", background: "#f8fafc" }}>
                 <Search size={14} />
                 <input name="q" defaultValue={q} placeholder="Tìm theo tiêu đề, người đăng, mã học phần, nội dung văn bản..." />
               </div>
             </form>
-            <div className="term-chip" style={{ height: 38, cursor: "pointer" }}>
-              <span>Thời gian: Mới nhất</span>
-            </div>
+            <Link
+              href={`/thong-bao?cat=${cat}${tag ? `&tag=${tag}` : ""}${q ? `&q=${encodeURIComponent(q)}` : ""}&sort=${sort === "oldest" ? "newest" : "oldest"}`}
+              className="term-chip"
+              style={{ height: 38, cursor: "pointer" }}
+            >
+              <span>Thời gian: {sort === "oldest" ? "Cũ nhất" : "Mới nhất"}</span>
+            </Link>
           </div>
         </div>
 
@@ -190,9 +244,11 @@ export default async function AnnouncementsPage({ searchParams }: { searchParams
                       </div>
 
                       <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-                        <span className="files">
-                          <FileText size={13} /> 2 tệp (.xlsx, .pdf)
-                        </span>
+                        {item.attachments.length > 0 && (
+                          <span className="files">
+                            <Paperclip size={13} /> {item.attachments.length} tệp
+                          </span>
+                        )}
                         {item.deadline && (
                           <span className="deadline">
                             <Clock size={13} /> Hạn chót: {formatDate(item.deadline)}
@@ -211,9 +267,10 @@ export default async function AnnouncementsPage({ searchParams }: { searchParams
             <div className="preview">
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                 {selectedNotice.pinned && <span className="badge red">ĐÃ GHIM</span>}
-                <span className="badge dark">QUAN TRỌNG</span>
+                {selectedNotice.importance !== "NORMAL" && <span className="badge dark">QUAN TRỌNG</span>}
+                <span className="badge outline">{selectedNotice.category}</span>
                 <span className="meta" style={{ marginLeft: "auto", fontFamily: "var(--mono)", fontSize: "11px" }}>
-                  {formatDate(selectedNotice.publishedAt)}
+                  {formatDate(selectedNotice.publishedAt ?? selectedNotice.createdAt)}
                 </span>
               </div>
 
@@ -232,77 +289,68 @@ export default async function AnnouncementsPage({ searchParams }: { searchParams
                 </span>
               </div>
 
-              <div className="summary-box">
-                <b>Kính gửi:</b> Toàn thể sinh viên khóa 2026 chuyên ngành Trí tuệ nhân tạo, lớp DA26TTNT.
-              </div>
+              {selectedNotice.summary && (
+                <div className="summary-box">
+                  <b>Tóm tắt:</b> {selectedNotice.summary}
+                </div>
+              )}
 
               <div className="prose">
-                {selectedNotice.summary && <p>{selectedNotice.summary}</p>}
-                <p>
-                  Căn cứ theo đề cương chi tiết học phần <b>Nhập môn ngành Trí tuệ nhân tạo (Mã HP: 220284)</b> do Khoa phê
-                  duyệt, Ban Cán sự xin thông báo tiến độ và quy cách thu nhận sản phẩm cuối kỳ như sau:
-                </p>
-                <ul>
-                  <li>
-                    <b>Hình thức thực hiện:</b> Mỗi nhóm từ 3 đến 5 thành viên (đã chốt danh sách tại Sheet 1 kèm theo).
-                  </li>
-                  <li>
-                    <b>Yêu cầu hồ sơ nộp:</b> 01 file Báo cáo thuyết minh (.PDF), 01 Source code dự án hoàn chỉnh và video demo
-                    sản phẩm tối đa 5 phút.
-                  </li>
-                  <li>
-                    <b>Quy cách đặt tên file:</b> <br />
-                    <code style={{ background: "#eef4ff", color: "var(--blue)", padding: "2px 6px", borderRadius: 4 }}>
-                      [DA26TTNT]_[NhomXX]_[TenDeTai].zip
-                    </code>
-                  </li>
-                </ul>
+                <RichText text={selectedNotice.content} />
               </div>
 
-              {/* TÀI LIỆU ĐÍNH KÈM */}
-              <div style={{ marginTop: 18 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-                  <strong style={{ fontSize: "12.5px" }}>Tài liệu đính kèm (2)</strong>
-                  <button type="button" className="btn btn-sm" style={{ border: "none", color: "var(--blue)" }}>
-                    <Download size={13} /> Tải tất cả
-                  </button>
-                </div>
-
-                <div className="file-list">
-                  <div className="file-item">
-                    <span className="icon-box green" style={{ width: 32, height: 32, borderRadius: 6 }}>
-                      <FileSpreadsheet size={16} />
-                    </span>
-                    <div className="main">
-                      <strong style={{ fontSize: "12px", display: "block" }}>Danh_sach_nhom_va_de_tai_220284.xlsx</strong>
-                      <span className="meta">Microsoft Excel • 245 KB</span>
-                    </div>
-                    <Download size={15} style={{ color: "var(--muted)", cursor: "pointer" }} />
+              {/* TÀI LIỆU ĐÍNH KÈM THỰC TẾ */}
+              {selectedNotice.attachments.length > 0 ? (
+                <div style={{ marginTop: 18 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                    <strong style={{ fontSize: "12.5px" }}>
+                      Tài liệu đính kèm ({selectedNotice.attachments.length})
+                    </strong>
                   </div>
 
-                  <div className="file-item">
-                    <span className="icon-box red" style={{ width: 32, height: 32, borderRadius: 6 }}>
-                      <FileText size={16} />
-                    </span>
-                    <div className="main">
-                      <strong style={{ fontSize: "12px", display: "block" }}>De_cuong_chi_tiet_Do_An_AI_K26.pdf</strong>
-                      <span className="meta">Tài liệu PDF • 1.8 MB</span>
-                    </div>
-                    <Download size={15} style={{ color: "var(--muted)", cursor: "pointer" }} />
+                  <div className="file-list">
+                    {selectedNotice.attachments.map((file) => {
+                      const ext = file.originalName.split(".").pop()?.toLowerCase() ?? "";
+                      const isExcel = ["xlsx", "xls", "csv"].includes(ext);
+                      const isPdf = ext === "pdf";
+
+                      return (
+                        <div key={file.id} className="file-item">
+                          <span
+                            className={`icon-box ${isExcel ? "green" : isPdf ? "red" : "blue"}`}
+                            style={{ width: 32, height: 32, borderRadius: 6 }}
+                          >
+                            {isExcel ? <FileSpreadsheet size={16} /> : <FileText size={16} />}
+                          </span>
+                          <div className="main">
+                            <strong style={{ fontSize: "12px", display: "block" }}>{file.originalName}</strong>
+                            <span className="meta">{formatFileSize(file.size)}</span>
+                          </div>
+                          <a
+                            href={`/api/attachments/${file.id}`}
+                            download={file.originalName}
+                            style={{ color: "var(--blue)", display: "flex", alignItems: "center", padding: 6 }}
+                            title={`Tải xuống ${file.originalName}`}
+                          >
+                            <Download size={16} />
+                          </a>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
-              </div>
+              ) : (
+                <div style={{ marginTop: 14, fontSize: "12px", color: "var(--muted)", fontStyle: "italic" }}>
+                  Thông báo này không có tệp đính kèm.
+                </div>
+              )}
 
               {/* ACTION BUTTONS */}
-              <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 10, marginTop: 18 }}>
-                <button className="btn btn-primary" type="button" style={{ justifyContent: "center" }}>
-                  <Check size={15} />
-                  Xác nhận đã đọc thông báo
-                </button>
-                <button className="btn" type="button" style={{ background: "#fff" }}>
-                  <Share2 size={15} /> Chia sẻ
-                </button>
-              </div>
+              <NoticeInteractionBar
+                announcementId={selectedNotice.id}
+                initialRead={selectedNotice.read}
+                canUnpublish={user.role === "ADMIN"}
+              />
 
               <div
                 style={{

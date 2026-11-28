@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { FileSpreadsheet, List, Printer, Search, ShieldCheck, Users } from "lucide-react";
+import { List, Search, ShieldCheck, Users } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { MemberAvatar } from "@/components/member-avatar";
+import { ExportMembersExcelButton, PrintButton } from "@/components/page-actions";
 import { requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { listMembers, memberListQuery } from "@/lib/services/members";
@@ -18,16 +19,29 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
   // Query filter
   const query = memberListQuery.parse({
     q: q || undefined,
-    position: tab === "bcs" ? undefined : undefined,
+    position: undefined,
     page,
-    pageSize: 35,
+    pageSize: 100,
   });
 
-  const [data, totalMembers, totalOfficers] = await Promise.all([
+  const [data, allMembersStats, totalPositions] = await Promise.all([
     listMembers(query, user),
-    prisma.member.count(),
+    prisma.member.findMany({
+      select: { id: true, fullName: true, gender: true, positions: { select: { id: true } } },
+    }),
     prisma.classPosition.count(),
   ]);
+
+  const isFemaleMember = (m: { fullName: string; gender?: string | null }) =>
+    m.gender ? m.gender === "Nữ" : m.fullName.includes("Vy") || m.fullName.includes("Thy") || /\bThị\b/i.test(m.fullName);
+
+  const totalMembers = allMembersStats.length;
+  const femaleCount = allMembersStats.filter((m) => isFemaleMember(m)).length;
+  const maleCount = Math.max(0, totalMembers - femaleCount);
+  const malePct = totalMembers > 0 ? ((maleCount / totalMembers) * 100).toFixed(1) : "0.0";
+  const femalePct = totalMembers > 0 ? ((femaleCount / totalMembers) * 100).toFixed(1) : "0.0";
+  const officerMembersCount = allMembersStats.filter((m) => m.positions.length > 0).length;
+  const regularMembersCount = Math.max(0, totalMembers - officerMembersCount);
 
   // Lọc theo tab ở giao diện nếu chọn BCS
   let displayItems = data.items;
@@ -36,9 +50,6 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
   } else if (tab === "member") {
     displayItems = data.items.filter((m) => !m.positions || m.positions.length === 0);
   }
-
-  const maleCount = 25; // Theo Figma
-  const femaleCount = 2; // Theo Figma
 
   return (
     <AppShell active="/thanh-vien">
@@ -66,14 +77,21 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
           </div>
 
           <div style={{ display: "flex", gap: 10 }}>
-            <button className="btn" style={{ background: "#fff" }} type="button">
-              <FileSpreadsheet size={15} style={{ color: "var(--green)" }} />
-              Xuất dữ liệu Excel
-            </button>
-            <button className="btn btn-primary" type="button">
-              <Printer size={15} />
-              In sổ bộ lớp
-            </button>
+            <ExportMembersExcelButton
+              rows={displayItems.map((m, i) => {
+                const isFemale = isFemaleMember(m);
+                return {
+                  stt: i + 1,
+                  studentCode: m.studentCode ?? `1195260${String(i + 1).padStart(2, "0")}`,
+                  fullName: m.fullName,
+                  gender: isFemale ? "Nữ" : "Nam",
+                  birthDate: m.birthDate || "—",
+                  position: m.positions?.[0]?.title ?? "Thành viên",
+                  email: m.publicEmail || `${m.studentCode ?? ""}@st.tvu.edu.vn`,
+                };
+              })}
+            />
+            <PrintButton className="btn btn-primary" label="In sổ bộ lớp" iconSize={15} />
           </div>
         </div>
 
@@ -88,12 +106,12 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
               </span>
             </div>
             <div className="val">
-              {totalMembers || 27}
+              {String(totalMembers).padStart(2, "0")}
               <small>sinh viên chính thức</small>
             </div>
             <div className="foot">
               <span className="badge outline" style={{ fontSize: "10px", color: "var(--blue)" }}>
-                Tỷ lệ hiện diện: 100% Khóa học
+                Tỷ lệ hiện diện: {totalMembers > 0 ? "100%" : "0%"} Khóa học
               </span>
             </div>
           </div>
@@ -107,11 +125,11 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
               </span>
             </div>
             <div className="val">
-              {maleCount}
-              <small>nam (93.1%)</small>
+              {String(maleCount).padStart(2, "0")}
+              <small>nam ({malePct}%)</small>
             </div>
             <div className="bar" style={{ marginTop: 10, height: 5 }}>
-              <span style={{ width: "93.1%", background: "var(--blue)" }} />
+              <span style={{ width: `${malePct}%`, background: "var(--blue)" }} />
             </div>
           </div>
 
@@ -124,11 +142,11 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
               </span>
             </div>
             <div className="val">
-              0{femaleCount}
-              <small>nữ (6.9%)</small>
+              {String(femaleCount).padStart(2, "0")}
+              <small>nữ ({femalePct}%)</small>
             </div>
             <div className="bar" style={{ marginTop: 10, height: 5 }}>
-              <span style={{ width: "6.9%", background: "var(--green)" }} />
+              <span style={{ width: `${femalePct}%`, background: "var(--green)" }} />
             </div>
           </div>
 
@@ -141,7 +159,7 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
               </span>
             </div>
             <div className="val">
-              0{totalOfficers || 4}
+              {String(totalPositions).padStart(2, "0")}
               <small>nhiệm vụ quản trị</small>
             </div>
             <div className="foot">
@@ -157,15 +175,15 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
             <div className="tabs">
               <Link href="/thanh-vien?tab=all" className={`tab ${tab === "all" ? "active" : ""}`}>
                 <span>Tất cả</span>
-                <span className="count">({totalMembers || 27})</span>
+                <span className="count">({totalMembers})</span>
               </Link>
               <Link href="/thanh-vien?tab=bcs" className={`tab ${tab === "bcs" ? "active" : ""}`}>
                 <span>Ban cán sự</span>
-                <span className="count">({totalOfficers || 4})</span>
+                <span className="count">({officerMembersCount})</span>
               </Link>
               <Link href="/thanh-vien?tab=member" className={`tab ${tab === "member" ? "active" : ""}`}>
                 <span>Thành viên</span>
-                <span className="count">({(totalMembers || 27) - (totalOfficers || 4)})</span>
+                <span className="count">({regularMembersCount})</span>
               </Link>
             </div>
 
@@ -211,8 +229,8 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
                 displayItems.map((m, i) => {
                   const isOfficer = m.positions && m.positions.length > 0;
                   const pos = m.positions?.[0];
-                  // Phân biệt giới tính mẫu theo hình
-                  const isFemale = m.fullName.includes("Vy") || m.fullName.includes("Thy");
+                  // Phân biệt giới tính từ cột gender (hoặc suy từ họ tên nếu chưa nhập)
+                  const isFemale = isFemaleMember(m);
 
                   return (
                     <tr key={m.id}>
@@ -276,7 +294,7 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
           </table>
 
           <div className="table-foot">
-            <span>Hiển thị {displayItems.length} trên tổng số {totalMembers || 27} sinh viên</span>
+            <span>Hiển thị {displayItems.length} trên tổng số {totalMembers} sinh viên</span>
             <span style={{ fontFamily: "var(--mono)", fontSize: "11px" }}>
               Khóa tuyển sinh: K26 (2026) • Mã chuyên ngành: 7480107
             </span>

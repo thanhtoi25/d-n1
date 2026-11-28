@@ -18,7 +18,7 @@ export async function AppShell({ children, active = "/" }: { children: React.Rea
 
   const navItems = [
     { href: "/", label: "Trang chủ", icon: Home },
-    { href: "/thanh-vien", label: "Thành viên", icon: Users, badge: `${memberCount || 29} SV` },
+    { href: "/thanh-vien", label: "Thành viên", icon: Users, badge: `${memberCount} SV` },
     { href: "/co-van", label: "Cố vấn học tập", icon: GraduationCap },
     { href: "/ban-can-su", label: "Ban cán sự", icon: ShieldCheck },
     { href: "/thong-bao", label: "Thông báo", icon: Bell, dot: unreadCount > 0 },

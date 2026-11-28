@@ -44,10 +44,13 @@ const ALLOWED: Record<string, string[]> = {
 /** Kiểm tra chữ ký (magic bytes) để không tin hoàn toàn vào tên/MIME do client gửi. */
 function signatureOk(ext: string, b: Buffer) {
   const starts = (s: string | number[]) => (typeof s === "string" ? b.subarray(0, s.length).toString("latin1") === s : s.every((v, i) => b[i] === v));
+  const isPng = starts([0x89, 0x50, 0x4e, 0x47]);
+  const isJpg = starts([0xff, 0xd8, 0xff]);
   switch (ext) {
     case "pdf": return starts("%PDF");
-    case "png": return starts([0x89, 0x50, 0x4e, 0x47]);
-    case "jpg": case "jpeg": return starts([0xff, 0xd8, 0xff]);
+    case "png":
+    case "jpg":
+    case "jpeg": return isPng || isJpg;
     case "docx": case "xlsx": case "pptx": return starts("PK");
     case "txt": return !b.includes(0);
     default: return false;

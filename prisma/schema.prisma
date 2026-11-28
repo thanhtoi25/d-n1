@@ -41,6 +41,7 @@ model Member {
   studentCode String?         @unique
   fullName    String
   searchName  String
+  gender      String?
   avatarUrl   String?
   publicEmail String?
   publicPhone String?

@@ -11,6 +11,13 @@ function avatarKey(id: string, ext: string) {
   return `avatars/${id}.${ext}`;
 }
 
+function detectImageMime(buf: Buffer, fallbackExt: string) {
+  if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return "image/png";
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
+  if (buf.length >= 12 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP") return "image/webp";
+  return fallbackExt === "png" ? "image/png" : "image/jpeg";
+}
+
 export const GET = route<P>("MEMBER", async (_req, { params }) => {
   const member = await prisma.member.findUnique({ where: { id: params.id }, select: { avatarUrl: true } });
   if (!member?.avatarUrl) throw notFound("Không tìm thấy ảnh đại diện.");
@@ -20,7 +27,7 @@ export const GET = route<P>("MEMBER", async (_req, { params }) => {
   if (!data) throw notFound("Không tìm thấy ảnh đại diện.");
   return new NextResponse(new Uint8Array(data), {
     headers: {
-      "content-type": ext === "png" ? "image/png" : "image/jpeg",
+      "content-type": detectImageMime(data, ext),
       "cache-control": "private, max-age=86400",
       "x-content-type-options": "nosniff",
     },

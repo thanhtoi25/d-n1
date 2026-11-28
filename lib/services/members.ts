@@ -28,9 +28,24 @@ const scoreField = z
   .optional()
   .nullable();
 
+const genderField = z
+  .string()
+  .trim()
+  .transform((v, ctx) => {
+    if (!v) return null;
+    const s = v.toLowerCase();
+    if (["nam", "male", "m", "1"].includes(s)) return "Nam";
+    if (["nữ", "nu", "female", "f", "0"].includes(s)) return "Nữ";
+    ctx.addIssue({ code: "custom", message: "Giới tính phải là Nam hoặc Nữ" });
+    return z.NEVER;
+  })
+  .optional()
+  .nullable();
+
 export const memberInput = z.object({
   fullName: z.string().trim().min(1, "Họ tên là bắt buộc").max(120).transform(sanitizeText),
   studentCode: z.string().trim().max(30).optional().nullable().transform((v) => normalizeStudentCode(v)),
+  gender: genderField,
   publicEmail: z.email().max(254).optional().nullable().or(z.literal("").transform(() => null)),
   publicPhone: optionalText(30),
   bio: optionalText(1000),
@@ -40,6 +55,7 @@ export const memberInput = z.object({
   score: scoreField,
   attendanceScore: scoreField,
   rewardScore: scoreField,
+  overwrite: z.boolean().optional(),
 });
 export const memberUpdate = memberInput.partial();
 /** Trường thành viên được tự sửa trên hồ sơ của mình. */
@@ -52,6 +68,7 @@ function present(m: Prisma.MemberGetPayload<{ include: { positions: true; user: 
     id: m.id,
     studentCode: m.studentCode,
     fullName: m.fullName,
+    gender: m.gender,
     avatarUrl: m.avatarUrl,
     publicEmail: m.publicEmail,
     publicPhone: m.publicPhone,
@@ -102,12 +119,21 @@ export async function getMember(id: string, viewer: SessionUser) {
 }
 
 export async function createMember(data: z.infer<typeof memberInput>, actor: SessionUser) {
-  if (data.studentCode) {
-    const dup = await prisma.member.findUnique({ where: { studentCode: data.studentCode } });
-    if (dup) throw new HttpError(409, `Mã sinh viên ${data.studentCode} đã tồn tại.`);
+  const { overwrite, ...fields } = data;
+  if (fields.studentCode) {
+    const dup = await prisma.member.findUnique({ where: { studentCode: fields.studentCode } });
+    if (dup) {
+      if (overwrite) {
+        const patch = Object.fromEntries(Object.entries({ ...fields, searchName: normalizeSearch(fields.fullName) }).filter(([, v]) => v !== null && v !== undefined));
+        const updated = await prisma.member.update({ where: { id: dup.id }, data: patch, include });
+        await audit(actor.id, "MEMBER_OVERWRITE", "Member", updated.id);
+        return present(updated, actor);
+      }
+      throw new HttpError(409, `Mã sinh viên ${fields.studentCode} đã tồn tại.`);
+    }
   }
   const m = await prisma.member.create({
-    data: { ...data, searchName: normalizeSearch(data.fullName) },
+    data: { ...fields, searchName: normalizeSearch(fields.fullName) },
     include,
   });
   await audit(actor.id, "MEMBER_CREATE", "Member", m.id);
