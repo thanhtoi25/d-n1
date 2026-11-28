@@ -245,7 +245,7 @@ export default async function MemberDetailPage({ params }: { params: Promise<{ i
 
               {studentSchedules.length === 0 ? (
                 <p className="meta" style={{ margin: 0 }}>
-                  Chưa có dữ liệu lịch học. Quản trị viên cập nhật tại mục Quản trị › Trợ lý AI & Lịch học.
+                  Chưa có dữ liệu thời khóa biểu thực tế. Bạn có thể bấm nút <b>Trợ lý AI Học vụ</b> ở góc phải dưới màn hình và đồng ý kết nối <code>ttsv.tvu.edu.vn/#/tkb-tuan</code> (hoặc Quản trị viên tải file lịch lên) để đồng bộ lịch học &amp; phòng học.
                 </p>
               ) : (
                 <div className="table-wrap">

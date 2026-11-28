@@ -4,6 +4,7 @@ CREATE TYPE "AiTopic" AS ENUM ('SCHEDULE', 'EXAM', 'ACADEMIC', 'FAQ');
 -- CreateTable
 CREATE TABLE "ClassSchedule" (
     "id" TEXT NOT NULL,
+    
     "studentCode" TEXT,
     "subjectCode" TEXT,
     "groupCode" TEXT,

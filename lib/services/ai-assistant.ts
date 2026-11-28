@@ -316,6 +316,8 @@ export type ChatResponse = {
   navigateTo?: string;
   actionLabel?: string;
   autoNavigate?: boolean;
+  requestTvuAuth?: boolean;
+  defaultTvuUser?: string;
 };
 
 function scoreMatch(text: string, queryWords: string[]) {
@@ -417,6 +419,82 @@ export async function answerChatQuestion(
   const targetActionLabel = targetStudent
     ? `Xem lịch học & phòng học trên hồ sơ ${targetStudent.fullName}`
     : undefined;
+
+  const wantsTvuSync = hasAny([
+    "ttsv",
+    "tvu",
+    "tkb-tuan",
+    "tkb tuan",
+    "dong bo",
+    "lay lich tu truong",
+    "cap nhat tkb",
+    "dang nhap tvu",
+  ]);
+
+  // Kiểm tra lọc theo Thứ cụ thể (Thứ 2 .. Thứ 7)
+  const dayFilters: { keys: string[]; match: string; label: string }[] = [
+    { keys: ["thu 2", "thu hai"], match: "thu 2", label: "Thứ 2" },
+    { keys: ["thu 3", "thu ba"], match: "thu 3", label: "Thứ 3" },
+    { keys: ["thu 4", "thu tu"], match: "thu 4", label: "Thứ 4" },
+    { keys: ["thu 5", "thu nam"], match: "thu 5", label: "Thứ 5" },
+    { keys: ["thu 6", "thu sau"], match: "thu 6", label: "Thứ 6" },
+    { keys: ["thu 7", "thu bay"], match: "thu 7", label: "Thứ 7" },
+  ];
+  const matchedDay = dayFilters.find((d) => hasAny(d.keys));
+
+  const askExam = hasAny([
+    "lich thi",
+    "ngay thi",
+    "gio thi",
+    "phong thi",
+    "khi nao thi",
+    "thi cuoi ky",
+    "thi mon",
+    "han nop",
+    "deadline",
+  ]);
+
+  const askScheduleOrRoom =
+    wantsTvuSync ||
+    Boolean(matchedDay) ||
+    wantsAutoNavigate ||
+    hasAny([
+      "lich hoc",
+      "thoi khoa bieu",
+      "tkb",
+      "phong hoc",
+      "hoc phong nao",
+      "phong may",
+      "o phong nao",
+      "hoc o dau",
+      "hoc mon gi",
+      "lich cua toi",
+      "trang thong tin",
+    ]);
+
+  // Nếu sinh viên yêu cầu đồng bộ TVU hoặc hỏi lịch học/phòng học khi chưa có dữ liệu thật trong CSDL -> Xin sự đồng ý truy cập ttsv.tvu.edu.vn/#/tkb-tuan!
+  if (wantsTvuSync || ((askScheduleOrRoom || askExam) && targetSchedules.length === 0)) {
+    const suggestedMssv = targetStudent?.studentCode ?? "";
+    const studentLabel = targetStudent
+      ? `**${targetStudent.fullName}**${suggestedMssv ? ` (MSSV: **${suggestedMssv}**)` : ""}`
+      : `bạn`;
+
+    return {
+      mode: "database-rag",
+      requestTvuAuth: true,
+      defaultTvuUser: suggestedMssv,
+      navigateTo: targetProfileLink,
+      actionLabel: targetActionLabel,
+      reply: [
+        wantsTvuSync
+          ? `🔗 **Kết nối Cổng thông tin sinh viên TVU (https://ttsv.tvu.edu.vn/#/tkb-tuan):**`
+          : `📭 Hiện trong cơ sở dữ liệu lớp **chưa có thời khóa biểu thực tế** của ${studentLabel} (hệ thống không tự tạo lịch giả).`,
+        ``,
+        `Để mình truy cập trực tiếp vào trang **https://ttsv.tvu.edu.vn/#/tkb-tuan** xem chính xác **lịch học tuần này, phòng học và lịch thi** giúp ${studentLabel}, **bạn có đồng ý cung cấp tài khoản (MSSV) và mật khẩu ` + "`ttsv.tvu.edu.vn`" + ` không?**`,
+        `*(Bảo mật: Chỉ đăng nhập 1 lần để đọc thời khóa biểu, tuyệt đối **không lưu mật khẩu** của bạn).*`,
+      ].join("\n"),
+    };
+  }
 
   // 1. Nếu có cấu hình GEMINI_API_KEY thì kết hợp Gemini 2.5 Flash + toàn bộ dữ liệu lịch học / phòng học / hồ sơ SV
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
@@ -521,46 +599,6 @@ export async function answerChatQuestion(
   }
 
   const sections: string[] = [];
-
-  // Kiểm tra lọc theo Thứ cụ thể (Thứ 2 .. Thứ 7)
-  const dayFilters: { keys: string[]; match: string; label: string }[] = [
-    { keys: ["thu 2", "thu hai"], match: "thu 2", label: "Thứ 2" },
-    { keys: ["thu 3", "thu ba"], match: "thu 3", label: "Thứ 3" },
-    { keys: ["thu 4", "thu tu"], match: "thu 4", label: "Thứ 4" },
-    { keys: ["thu 5", "thu nam"], match: "thu 5", label: "Thứ 5" },
-    { keys: ["thu 6", "thu sau"], match: "thu 6", label: "Thứ 6" },
-    { keys: ["thu 7", "thu bay"], match: "thu 7", label: "Thứ 7" },
-  ];
-  const matchedDay = dayFilters.find((d) => hasAny(d.keys));
-
-  const askExam = hasAny([
-    "lich thi",
-    "ngay thi",
-    "gio thi",
-    "phong thi",
-    "khi nao thi",
-    "thi cuoi ky",
-    "thi mon",
-    "han nop",
-    "deadline",
-  ]);
-
-  const askScheduleOrRoom =
-    Boolean(matchedDay) ||
-    wantsAutoNavigate ||
-    hasAny([
-      "lich hoc",
-      "thoi khoa bieu",
-      "tkb",
-      "phong hoc",
-      "hoc phong nao",
-      "phong may",
-      "o phong nao",
-      "hoc o dau",
-      "hoc mon gi",
-      "lich cua toi",
-      "trang thong tin",
-    ]);
 
   // (B) Hỏi về LỊCH HỌC & PHÒNG HỌC (của bản thân hoặc của sinh viên được nhắc tên)
   if (askScheduleOrRoom) {
