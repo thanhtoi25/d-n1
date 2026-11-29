@@ -9,7 +9,7 @@ import { audit } from "@/lib/audit";
 import type { SessionUser } from "@/lib/auth";
 import { HttpError } from "@/lib/api";
 import { summarize } from "@/lib/grades";
-import type { TvuCachedData } from "@/lib/services/tvu-portal";
+import { decodeTvuRoom, type TvuCachedData } from "@/lib/services/tvu-portal";
 import { normalizeStudentCode, sanitizeText } from "@/lib/text";
 import { formatDate, removeVietnameseTones } from "@/lib/utils";
 
@@ -417,6 +417,18 @@ function scoreMatch(text: string, queryWords: string[]) {
   return score;
 }
 
+function getVietnamDateParts(offsetDays = 0) {
+  const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000 + offsetDays * 24 * 60 * 60 * 1000);
+  const day = vnNow.getUTCDate();
+  const month = vnNow.getUTCMonth() + 1;
+  const year = vnNow.getUTCFullYear();
+  const dow = vnNow.getUTCDay(); // 0 = CN, 1 = T2 ... 6 = T7
+  const thuName = dow === 0 ? "Chủ nhật" : `Thứ ${dow + 1}`;
+  const thuNorm = dow === 0 ? "chu nhat" : `thu ${dow + 1}`;
+  const dmy = `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/${year}`;
+  return { thuName, thuNorm, dmy, label: `${thuName} (${dmy})` };
+}
+
 export async function answerChatQuestion(
   rawQuestion: string,
   history: ChatMessage[],
@@ -558,14 +570,22 @@ export async function answerChatQuestion(
   ]);
   const askSchoolNotice = hasAny(["thong bao", "ban quan tri", "nha truong", "tin moi", "co gi moi", "da ghim"]);
 
-  // Kiểm tra lọc theo Thứ cụ thể (Thứ 2 .. Thứ 7)
-  const dayFilters: { keys: string[]; match: string; label: string }[] = [
+  // Kiểm tra lọc theo ngày tương đối (hôm nay / ngày mai / ngày mốt) hoặc Thứ cụ thể (Thứ 2 .. Chủ nhật)
+  const vnToday = getVietnamDateParts(0);
+  const vnTomorrow = getVietnamDateParts(1);
+  const vnDayAfter = getVietnamDateParts(2);
+
+  const dayFilters: { keys: string[]; match: string; label: string; dmy?: string }[] = [
+    { keys: ["hom nay", "bua nay", "ngay nay"], match: vnToday.thuNorm, label: `Hôm nay — ${vnToday.label}`, dmy: vnToday.dmy },
+    { keys: ["ngay mai", "bua mai"], match: vnTomorrow.thuNorm, label: `Ngày mai — ${vnTomorrow.label}`, dmy: vnTomorrow.dmy },
+    { keys: ["ngay mot", "bua mot"], match: vnDayAfter.thuNorm, label: `Ngày mốt — ${vnDayAfter.label}`, dmy: vnDayAfter.dmy },
     { keys: ["thu 2", "thu hai"], match: "thu 2", label: "Thứ 2" },
     { keys: ["thu 3", "thu ba"], match: "thu 3", label: "Thứ 3" },
     { keys: ["thu 4", "thu tu"], match: "thu 4", label: "Thứ 4" },
     { keys: ["thu 5", "thu nam"], match: "thu 5", label: "Thứ 5" },
     { keys: ["thu 6", "thu sau"], match: "thu 6", label: "Thứ 6" },
     { keys: ["thu 7", "thu bay"], match: "thu 7", label: "Thứ 7" },
+    { keys: ["chu nhat"], match: "chu nhat", label: "Chủ nhật" },
   ];
   const matchedDay = dayFilters.find((d) => hasAny(d.keys));
 
@@ -637,17 +657,20 @@ export async function answerChatQuestion(
   const systemContext = [
     `Bạn là Trợ lý Học vụ AI thông minh của lớp DA26TTNT (Ngành Trí tuệ Nhân tạo).`,
     `Người đang trò chuyện: ${viewer.displayName} (${viewer.email}).`,
+    `Ngày hôm nay (giờ Việt Nam): ${vnToday.label}. Ngày mai: ${vnTomorrow.label}.`,
     targetStudent
       ? `Sinh viên đang tra cứu: ${targetStudent.fullName} (MSSV: ${targetStudent.studentCode ?? "—"}, hồ sơ: /thanh-vien/${targetStudent.id}#lich-hoc).`
       : `Chưa gắn MSSV cụ thể.`,
     `Nguyên tắc trả lời:`,
     `- Hiểu ngôn ngữ tự nhiên, câu hỏi đời thường của sinh viên Việt Nam và trả lời thân thiện, ngắn gọn, chính xác theo dữ liệu dưới đây (không bịa số liệu).`,
+    `- QUAN TRỌNG VỀ NGÀY HỌC: Nếu sinh viên hỏi "hôm nay", "ngày mai" hoặc một Thứ cụ thể, CHỈ trả lời đúng các môn của ngày đó (ghi rõ Thứ/Ngày, Tên môn, Tiết, Giờ học, Phòng học đã giải mã), KHÔNG hiển thị toàn bộ cả tuần. Nếu ngày đó không có môn nào thì báo rõ ngày đó không có lịch học.`,
+    `- QUAN TRỌNG VỀ GIỜ HỌC & PHÒNG HỌC TVU: Tiết 1–4 là 07:00 - 10:40, Tiết 6–9 là 13:00 - 16:40. Phòng dạng B31.103 là Tòa B3, Khu 1, Lầu 1, Phòng 3.`,
     `- QUAN TRỌNG VỀ HỌC PHÍ: Khi sinh viên hỏi về học phí / công nợ / tiền còn thiếu, CHỈ ghi rõ con số cuối cùng là **Tổng học phí còn nợ** (không liệt kê dài dòng các khoản cũ).`,
     ``,
     `=== LỊCH HỌC, PHÒNG HỌC & LỊCH THI ===`,
     ...targetSchedules.map(
       (s) =>
-        `- ${s.dayOfWeek} | ${s.timeSlot} | ${s.subjectName} | Phòng: ${s.room}${s.lecturer ? ` | GV: ${s.lecturer}` : ""}${s.examDate ? ` | Thi: ${s.examDate} (${s.examTime ?? ""}) phòng ${s.examRoom ?? s.room}` : ""}`,
+        `- ${s.dayOfWeek} | ${s.timeSlot} | ${s.subjectName} | Phòng: ${decodeTvuRoom(s.room)}${s.lecturer ? ` | GV: ${s.lecturer}` : ""}${s.examDate ? ` | Thi: ${s.examDate} (${s.examTime ?? ""}) phòng ${decodeTvuRoom(s.examRoom ?? s.room)}` : ""}`,
     ),
     ``,
     `=== TỔNG HỌC PHÍ CÒN NỢ ===`,
@@ -712,28 +735,32 @@ export async function answerChatQuestion(
 
   const sections: string[] = [];
 
-  // (B) Hỏi về LỊCH HỌC & PHÒNG HỌC (của bản thân hoặc của sinh viên được nhắc tên)
+  // (B) Hỏi về LỊCH HỌC & PHÒNG HỌC (lọc đúng theo ngày nếu hỏi hôm nay / ngày mai / Thứ X)
   if (askScheduleOrRoom) {
     const filtered = matchedDay
-      ? targetSchedules.filter((s) => removeVietnameseTones(s.dayOfWeek).includes(matchedDay.match))
+      ? targetSchedules.filter((s) => {
+          const dayNorm = removeVietnameseTones(s.dayOfWeek);
+          if (matchedDay.dmy && s.dayOfWeek.includes(matchedDay.dmy)) return true;
+          return dayNorm.includes(matchedDay.match);
+        })
       : targetSchedules;
 
     const studentHeader = targetStudent
-      ? `📅 **Lịch học & Phòng học của sinh viên ${targetStudent.fullName} (MSSV: ${targetStudent.studentCode ?? "—"})${matchedDay ? ` — ${matchedDay.label}` : ""}:**`
-      : `📅 **Lịch học & Phòng học lớp DA26TTNT${matchedDay ? ` — ${matchedDay.label}` : ""}:**`;
+      ? `📅 **Lịch học & Phòng học của ${targetStudent.fullName} (MSSV: ${targetStudent.studentCode ?? "—"})${matchedDay ? ` — ${matchedDay.label}` : ""}:**`
+      : `📅 **Lịch học & Phòng học${matchedDay ? ` — ${matchedDay.label}` : " lớp DA26TTNT"}:**`;
 
     const lines: string[] = [studentHeader];
 
     if (filtered.length === 0) {
       lines.push(
         matchedDay
-          ? `Hiện không có lịch học nào vào **${matchedDay.label}** trong dữ liệu Quản trị viên cung cấp.`
+          ? `✅ **${matchedDay.label}** bạn **không có lịch học** nào!`
           : `Hiện Quản trị viên chưa cập nhật lịch học trong hệ thống.`,
       );
     } else {
       for (const s of filtered) {
         lines.push(
-          `• **${s.dayOfWeek}** (${s.timeSlot}): **${s.subjectName}**${s.subjectCode ? ` [${s.subjectCode}]` : ""}\n  📍 **Phòng học:** **${s.room}**${s.lecturer ? ` · GV: ${s.lecturer}` : ""}${s.note ? ` *(${s.note})*` : ""}`,
+          `• **${s.dayOfWeek}** · **${s.timeSlot}**: **${s.subjectName}**${s.subjectCode ? ` [${s.subjectCode}]` : ""}\n  📍 **Phòng học:** **${decodeTvuRoom(s.room)}**${s.lecturer ? ` · GV: ${s.lecturer}` : ""}`,
         );
       }
     }

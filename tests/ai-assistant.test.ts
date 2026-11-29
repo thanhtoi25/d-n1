@@ -1,16 +1,19 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { answerChatQuestion, getSchedulesForStudent } from "@/lib/services/ai-assistant";
-import { decryptSecret, encryptSecret, saveParsedTvuSchedule } from "@/lib/services/tvu-portal";
+import { decryptSecret, decodeTvuRoom, encryptSecret, formatTvuPeriodRange, saveParsedTvuSchedule } from "@/lib/services/tvu-portal";
 import { makeUser, resetDb } from "./helpers";
 
 beforeEach(resetDb);
 
 describe("Trợ lý AI Học vụ & lưu mã hóa tài khoản ttsv.tvu.edu.vn", () => {
-  it("mã hóa và giải mã mật khẩu TVU an toàn bằng AES-256-GCM", () => {
+  it("mã hóa AES-256-GCM, giải mã phòng TVU (B31.103) và giờ tiết chuẩn (1-4: 07:00-10:40, 6-9: 13:00-16:40)", () => {
     const enc = encryptSecret("mat-khau-bi-mat-123");
     expect(enc).not.toContain("mat-khau-bi-mat-123");
     expect(decryptSecret(enc)).toBe("mat-khau-bi-mat-123");
+    expect(decodeTvuRoom("B31.103")).toBe("B31.103 (Tòa B3, Khu 1, Lầu 1, Phòng 3)");
+    expect(formatTvuPeriodRange(1, 4)).toBe("Tiết 1–4 (07:00 - 10:40)");
+    expect(formatTvuPeriodRange(6, 9)).toBe("Tiết 6–9 (13:00 - 16:40)");
   });
 
   it("hỏi tài khoản TVU ở lần đầu, sau khi lưu thì tự động trả lời TKB, Môn học, Học phí, Thông báo mà không hỏi lại", async () => {
@@ -66,8 +69,9 @@ describe("Trợ lý AI Học vụ & lưu mã hóa tài khoản ttsv.tvu.edu.vn",
         },
         tuitionData: {
           ds_hoc_phi_hoc_ky: [
-            { ten_hoc_ky: "HK1 2026-2027", phai_thu: 6500000, da_thu: 6500000, con_no: 0 },
-            { ten_hoc_ky: "HK2 2026-2027", phai_thu: 7000000, da_thu: 4500000, con_no: 2500000 },
+            { ten_hoc_ky: "HK3 2024-2025", phai_thu: 3005000, da_thu: 0, con_no: 3005000 },
+            { ten_hoc_ky: "HK1 2025-2026", phai_thu: 11900000, da_thu: 14905000, con_no: -3005000 },
+            { ten_hoc_ky: "HK3 2025-2026", phai_thu: 2000000, da_thu: 0, con_no: 2000000 },
           ],
         },
         noticesData: {
@@ -90,8 +94,8 @@ describe("Trợ lý AI Học vụ & lưu mã hóa tài khoản ttsv.tvu.edu.vn",
 
     const resTuition = await answerChatQuestion("Còn thiếu tiền trường bao nhiêu vậy", [], sv);
     expect(resTuition.requestTvuAuth).toBeFalsy();
-    expect(resTuition.reply).toContain("2.500.000");
-    expect(resTuition.reply).not.toContain("6.500.000");
+    expect(resTuition.reply).toContain("2.000.000");
+    expect(resTuition.reply).not.toContain("3.005.000");
 
     const resNotice = await answerChatQuestion("Thông báo mới nhất từ ban quản trị", [], sv);
     expect(resNotice.reply).toContain("Thông báo đăng ký học phần HK2");

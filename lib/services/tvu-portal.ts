@@ -112,6 +112,44 @@ export type TvuRawPayloads = {
   noticesData?: Record<string, unknown>;
 };
 
+/** Giải mã ký hiệu phòng học Đại học Trà Vinh (VD: B31.103 → Tòa B3, Khu 1, Lầu 1, Phòng 3). */
+export function decodeTvuRoom(room: string): string {
+  const m = room.trim().match(/\b([A-Z]\d)(\d)\.(\d)(\d{2})\b/i);
+  if (!m) return room.trim();
+  const building = m[1].toUpperCase();
+  const zone = m[2];
+  const floor = m[3];
+  const roomNum = Number(m[4]);
+  return `${room.trim()} (Tòa ${building}, Khu ${zone}, Lầu ${floor}, Phòng ${roomNum})`;
+}
+
+/** Khung giờ chuẩn theo tiết của Trường Đại học Trà Vinh (Tiết 1–4: 07:00 - 10:40, Tiết 6–9: 13:00 - 16:40). */
+const TVU_PERIOD_CLOCK: Record<number, { start: string; end: string }> = {
+  1: { start: "07:00", end: "07:50" },
+  2: { start: "07:50", end: "08:40" },
+  3: { start: "09:00", end: "09:50" },
+  4: { start: "09:50", end: "10:40" },
+  5: { start: "10:40", end: "11:30" },
+  6: { start: "13:00", end: "13:50" },
+  7: { start: "13:50", end: "14:40" },
+  8: { start: "15:00", end: "15:50" },
+  9: { start: "15:50", end: "16:40" },
+  10: { start: "16:40", end: "17:30" },
+  11: { start: "18:00", end: "18:50" },
+  12: { start: "18:50", end: "19:40" },
+};
+
+export function formatTvuPeriodRange(
+  startPeriod: number,
+  endPeriod: number,
+  tietMap?: Map<number, TvuTietInfo>,
+): string {
+  const startClock = TVU_PERIOD_CLOCK[startPeriod]?.start ?? tietMap?.get(startPeriod)?.gio_bat_dau;
+  const endClock = TVU_PERIOD_CLOCK[endPeriod]?.end ?? tietMap?.get(endPeriod)?.gio_ket_thuc;
+  const clockRange = startClock && endClock ? ` (${startClock} - ${endClock})` : "";
+  return `Tiết ${startPeriod}–${endPeriod}${clockRange}`;
+}
+
 function parseVnDate(dmy?: string): Date | null {
   if (!dmy) return null;
   const m = dmy.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
@@ -260,9 +298,6 @@ export async function saveParsedTvuSchedule(
   const scheduleRows = rawItems.map((item) => {
     const startPeriod = item.tiet_bat_dau ?? 1;
     const endPeriod = startPeriod + Math.max(0, (item.so_tiet ?? 1) - 1);
-    const startClock = tietMap.get(startPeriod)?.gio_bat_dau;
-    const endClock = tietMap.get(endPeriod)?.gio_ket_thuc;
-    const clockRange = startClock && endClock ? ` (${startClock} - ${endClock})` : "";
     const dateStr = formatIsoDate(item.ngay_hoc);
     const ex = item.ma_mon ? examByCode.get(item.ma_mon.trim()) : undefined;
 
@@ -272,7 +307,7 @@ export async function saveParsedTvuSchedule(
       groupCode: item.ma_nhom ? sanitizeText(item.ma_nhom) : null,
       subjectName: sanitizeText(item.ten_mon || "Học phần TVU"),
       dayOfWeek: `${thuLabel(item.thu_kieu_so)}${dateStr ? ` (${dateStr})` : ""}`,
-      timeSlot: `Tiết ${startPeriod}–${endPeriod}${clockRange}`,
+      timeSlot: formatTvuPeriodRange(startPeriod, endPeriod, tietMap),
       room: sanitizeText(item.ma_phong || "Theo thông báo"),
       lecturer: item.ten_giang_vien ? sanitizeText(item.ten_giang_vien) : null,
       examDate: ex?.ngay_thi ? sanitizeText(ex.ngay_thi) : null,
@@ -312,7 +347,9 @@ export async function saveParsedTvuSchedule(
     (payload.tuitionData?.ds_hoc_phi_hoc_ky as Record<string, unknown>[] | undefined) ??
     (payload.tuitionData?.ds_phai_thu as Record<string, unknown>[] | undefined) ??
     [];
-  const totalDebt = rawTuitionRows.reduce((sum, r) => sum + Math.max(0, parseMoneyNumber(r.con_no ?? 0)), 0);
+  // Cộng có dấu (vì có học kỳ đóng thừa số âm bù cho kỳ trước), sau đó mới chặn tối thiểu 0
+  const signedDebtSum = rawTuitionRows.reduce((sum, r) => sum + parseMoneyNumber(r.con_no ?? 0), 0);
+  const totalDebt = Math.max(0, signedDebtSum);
 
   const cachedData: TvuCachedData = {
     weekInfo,
