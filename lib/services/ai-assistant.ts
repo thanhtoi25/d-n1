@@ -649,8 +649,8 @@ export async function answerChatQuestion(
     tvuCache?.totalDebtFormatted ??
     (tvuCache?.tuition?.length
       ? `${tvuCache.tuition
-          .reduce((s, t) => s + Math.max(0, Number(String(t.debt).replace(/[^0-9.-]/g, "")) || 0), 0)
-          .toLocaleString("vi-VN")} đ`
+        .reduce((s, t) => s + Math.max(0, Number(String(t.debt).replace(/[^0-9.-]/g, "")) || 0), 0)
+        .toLocaleString("vi-VN")} đ`
       : "Chưa có dữ liệu");
 
   const targetSummary = targetStudent ? summarize(targetStudent.grades) : null;

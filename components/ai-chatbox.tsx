@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bot, ExternalLink, Lock, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, UserCheck, X } from "lucide-react";
+import { Bot, ExternalLink, Lock, RefreshCw, Send, ShieldCheck, Sparkles, Trash2, UserCheck, X } from "lucide-react";
 
 type UiMessage = {
   id: string;
@@ -611,23 +611,28 @@ export function AiChatbox({ userName }: { userName: string }) {
               </div>
             </div>
 
-            <div style={{ display: "flex", gap: 6 }}>
+            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
               <button
                 type="button"
-                title="Làm mới cuộc trò chuyện"
+                title="Xóa đoạn chat"
+                aria-label="Xóa đoạn chat"
                 onClick={() => setMessages([welcomeMessage])}
                 style={{
-                  width: 30,
                   height: 30,
+                  padding: "0 9px",
                   borderRadius: 8,
                   border: 0,
                   background: "rgba(255,255,255,0.16)",
                   color: "#fff",
-                  display: "grid",
-                  placeItems: "center",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                  fontSize: "11px",
+                  fontWeight: 650,
                 }}
               >
-                <RotateCcw size={14} />
+                <Trash2 size={13} />
+                <span>Xóa chat</span>
               </button>
               <button
                 type="button"
