@@ -9,6 +9,7 @@ import { audit } from "@/lib/audit";
 import type { SessionUser } from "@/lib/auth";
 import { HttpError } from "@/lib/api";
 import { summarize } from "@/lib/grades";
+import type { TvuCachedData } from "@/lib/services/tvu-portal";
 import { normalizeStudentCode, sanitizeText } from "@/lib/text";
 import { formatDate, removeVietnameseTones } from "@/lib/utils";
 
@@ -339,7 +340,7 @@ export async function answerChatQuestion(
   await ensureDefaultAiData();
 
   const now = new Date();
-  const [knowledge, allSchedules, announcements, advisor, positions, members, linkedProfile] = await Promise.all([
+  const [knowledge, allSchedules, announcements, advisor, positions, members, linkedProfile, savedTvu] = await Promise.all([
     prisma.aiKnowledge.findMany({
       where: { active: true },
       orderBy: [{ topic: "asc" }, { updatedAt: "desc" }],
@@ -374,7 +375,13 @@ export async function answerChatQuestion(
       where: { userId: viewer.id },
       include: { grades: { orderBy: { subjectCode: "asc" } }, positions: true },
     }),
+    prisma.tvuAccount.findUnique({
+      where: { userId: viewer.id },
+      select: { tvuUsername: true, studentName: true, semesterLabel: true, cachedData: true, lastSyncedAt: true },
+    }),
   ]);
+
+  const tvuCache = (savedTvu?.cachedData as unknown as TvuCachedData | null) ?? null;
 
   // Nếu user chưa nối userId trực tiếp nhưng trùng email công khai, tự động nhận diện hồ sơ sinh viên đó
   const myProfile =
@@ -400,8 +407,9 @@ export async function answerChatQuestion(
   });
 
   const targetStudent = mentionedStudent ?? myProfile;
+  const effectiveStudentCode = targetStudent?.studentCode ?? savedTvu?.tvuUsername ?? null;
   const targetSchedules = allSchedules
-    .filter((s) => !s.studentCode || (targetStudent?.studentCode && s.studentCode === targetStudent.studentCode))
+    .filter((s) => !s.studentCode || (effectiveStudentCode && s.studentCode === effectiveStudentCode))
     .sort((a, b) => dayOrder(a.dayOfWeek) - dayOrder(b.dayOfWeek) || a.timeSlot.localeCompare(b.timeSlot));
 
   const wantsAutoNavigate = hasAny([
@@ -420,16 +428,30 @@ export async function answerChatQuestion(
     ? `Xem lịch học & phòng học trên hồ sơ ${targetStudent.fullName}`
     : undefined;
 
-  const wantsTvuSync = hasAny([
-    "ttsv",
-    "tvu",
-    "tkb-tuan",
-    "tkb tuan",
-    "dong bo",
-    "lay lich tu truong",
-    "cap nhat tkb",
-    "dang nhap tvu",
+  const wantsSwitchTvu = hasAny([
+    "doi tai khoan",
+    "tai khoan khac",
+    "chuyen tai khoan",
+    "kiem tra tai khoan khac",
+    "dang nhap tai khoan khac",
   ]);
+
+  const wantsTvuSync =
+    wantsSwitchTvu ||
+    hasAny([
+      "ttsv",
+      "tvu",
+      "tkb-tuan",
+      "tkb tuan",
+      "dong bo",
+      "lay lich tu truong",
+      "cap nhat tkb",
+      "dang nhap tvu",
+    ]);
+
+  const askTuition = hasAny(["hoc phi", "cong no", "dong tien", "no hoc phi", "mien giam"]);
+  const askSubjectList = hasAny(["danh sach mon", "cac mon hoc", "mon hoc nao", "chuong trinh dao tao", "ctdt"]);
+  const askSchoolNotice = hasAny(["thong bao", "ban quan tri", "nha truong", "tin moi", "da ghim"]);
 
   // Kiểm tra lọc theo Thứ cụ thể (Thứ 2 .. Thứ 7)
   const dayFilters: { keys: string[]; match: string; label: string }[] = [
@@ -472,9 +494,10 @@ export async function answerChatQuestion(
       "trang thong tin",
     ]);
 
-  // Nếu sinh viên yêu cầu đồng bộ TVU hoặc hỏi lịch học/phòng học khi chưa có dữ liệu thật trong CSDL -> Xin sự đồng ý truy cập ttsv.tvu.edu.vn/#/tkb-tuan!
-  if (wantsTvuSync || ((askScheduleOrRoom || askExam) && targetSchedules.length === 0)) {
-    const suggestedMssv = targetStudent?.studentCode ?? "";
+  // Nếu người dùng muốn đổi tài khoản TVU khác HOẶC chưa lưu tài khoản TVU mà hỏi lịch học/học phí/môn học -> hiện khung nhập tài khoản TVU (chỉ hỏi 1 lần, có ghi nhớ)
+  const needsTvuData = askScheduleOrRoom || askExam || askTuition || askSubjectList;
+  if (wantsSwitchTvu || (wantsTvuSync && !savedTvu) || (needsTvuData && !savedTvu && targetSchedules.length === 0)) {
+    const suggestedMssv = wantsSwitchTvu ? "" : (targetStudent?.studentCode ?? "");
     const studentLabel = targetStudent
       ? `**${targetStudent.fullName}**${suggestedMssv ? ` (MSSV: **${suggestedMssv}**)` : ""}`
       : `bạn`;
@@ -486,12 +509,12 @@ export async function answerChatQuestion(
       navigateTo: targetProfileLink,
       actionLabel: targetActionLabel,
       reply: [
-        wantsTvuSync
-          ? `🔗 **Kết nối Cổng thông tin sinh viên TVU (https://ttsv.tvu.edu.vn/#/tkb-tuan):**`
-          : `📭 Hiện trong cơ sở dữ liệu lớp **chưa có thời khóa biểu thực tế** của ${studentLabel} (hệ thống không tự tạo lịch giả).`,
+        wantsSwitchTvu
+          ? `🔄 **Đổi tài khoản truy cập cổng sinh viên TVU (https://ttsv.tvu.edu.vn):**`
+          : `🔗 **Kết nối Cổng thông tin sinh viên TVU (https://ttsv.tvu.edu.vn/#/tkb-tuan):**`,
         ``,
-        `Để mình truy cập trực tiếp vào trang **https://ttsv.tvu.edu.vn/#/tkb-tuan** xem chính xác **lịch học tuần này, phòng học và lịch thi** giúp ${studentLabel}, **bạn có đồng ý cung cấp tài khoản (MSSV) và mật khẩu ` + "`ttsv.tvu.edu.vn`" + ` không?**`,
-        `*(Bảo mật: Chỉ đăng nhập 1 lần để đọc thời khóa biểu, tuyệt đối **không lưu mật khẩu** của bạn).*`,
+        `Bạn vui lòng nhập **Tài khoản (MSSV)** và **Mật khẩu \`ttsv.tvu.edu.vn\`** bên dưới để mình truy cập lấy **Thời khóa biểu tuần, Phòng học, Lịch thi, Danh sách môn học, Học phí & Thông báo** cho ${studentLabel}.`,
+        `*(Hệ thống sẽ **lưu mã hóa AES-256** để các lần sau tự động tra cứu mà **không hỏi lại mật khẩu**, chỉ khi bạn bấm **Đổi tài khoản** mới cần nhập lại).*`,
       ].join("\n"),
     };
   }
@@ -577,8 +600,13 @@ export async function answerChatQuestion(
   // (A) Lời chào / Hướng dẫn
   if (
     qNorm.length <= 28 &&
-    hasAny(["xin chao", "chao ai", "hello", "hi", "ban la ai", "giup gi", "lam duoc gi"]) &&
-    !hasAny(["lich", "thi", "phong", "diem", "co van", "lop truong"])
+    /\b(xin chao|chao ai|hello|hi|ban la ai|giup gi|lam duoc gi)\b/.test(qNorm) &&
+    !askScheduleOrRoom &&
+    !askExam &&
+    !askTuition &&
+    !askSubjectList &&
+    !askSchoolNotice &&
+    !hasAny(["diem", "co van", "lop truong"])
   ) {
     return {
       mode: "database-rag",
@@ -673,6 +701,66 @@ export async function answerChatQuestion(
       lines.push(`\n⚠️ **${d.title}:**\n${d.content}`);
     }
     sections.push(lines.join("\n"));
+  }
+
+  // (C2) Hỏi về HỌC PHÍ & CÔNG NỢ từ ttsv.tvu.edu.vn
+  if (askTuition) {
+    const tuition = tvuCache?.tuition ?? [];
+    if (tuition.length > 0) {
+      const lines = [
+        `💰 **Thông tin Học phí & Công nợ (${savedTvu?.studentName ?? savedTvu?.tvuUsername ?? "Sinh viên"}):**`,
+        ...tuition.slice(0, 6).map(
+          (t) => `• **${t.semester}:** Phải thu **${t.mustPay}** | Đã đóng **${t.paid}** | Còn nợ: **${t.debt}**`,
+        ),
+      ];
+      sections.push(lines.join("\n"));
+    } else {
+      sections.push(
+        `💰 Hiện chưa có bảng học phí trong lần đồng bộ gần nhất của tài khoản **${savedTvu?.tvuUsername ?? ""}**. Bạn có thể bấm nút **🔄 Làm mới TVU** ở thanh trên cùng của Chatbox để cập nhật lại.`,
+      );
+    }
+  }
+
+  // (C3) Hỏi về DANH SÁCH MÔN HỌC / CHƯƠNG TRÌNH ĐÀO TẠO
+  if (askSubjectList) {
+    const subjects = tvuCache?.subjects ?? [];
+    if (subjects.length > 0) {
+      const lines = [
+        `📚 **Danh sách môn học đã đồng bộ từ ttsv.tvu.edu.vn (${subjects.length} môn):**`,
+        ...subjects.slice(0, 12).map(
+          (m) =>
+            `• **${m.name}** (${m.code}${m.credits ? ` · ${m.credits} TC` : ""})${m.score10 ? ` — Điểm TK: **${m.score10}**${m.letter ? ` (${m.letter})` : ""}` : ""}`,
+        ),
+      ];
+      sections.push(lines.join("\n"));
+    } else if (targetSchedules.length > 0) {
+      const lines = [
+        `📚 **Danh sách học phần trong Thời khóa biểu hiện tại (${targetSchedules.length} môn):**`,
+        ...targetSchedules.map((s) => `• **${s.subjectName}**${s.subjectCode ? ` (${s.subjectCode})` : ""} — ${s.dayOfWeek}, Phòng **${s.room}**`),
+      ];
+      sections.push(lines.join("\n"));
+    }
+  }
+
+  // (C4) Hỏi về THÔNG BÁO MỚI NHẤT từ Ban quản trị lớp & Nhà trường (ttsv.tvu.edu.vn)
+  if (askSchoolNotice && !askExam && !askScheduleOrRoom) {
+    const lines: string[] = [];
+    if (announcements.length > 0) {
+      lines.push(`📢 **Thông báo mới nhất từ Ban quản trị lớp DA26TTNT:**`);
+      for (const a of announcements.slice(0, 4)) {
+        lines.push(
+          `• ${a.pinned ? "📌 **[Ghim]** " : ""}**${a.title}** (${a.category} · ${formatDate(a.publishedAt)}) — Xem: /thong-bao/${a.id}`,
+        );
+      }
+    }
+    const schoolNotices = tvuCache?.schoolNotices ?? [];
+    if (schoolNotices.length > 0) {
+      lines.push(`\n🏫 **Thông báo mới nhất từ Ban quản trị ttsv.tvu.edu.vn:**`);
+      for (const n of schoolNotices.slice(0, 5)) {
+        lines.push(`• **${n.title}**${n.date ? ` (${n.date})` : ""}${n.summary ? `\n  _${n.summary}_` : ""}`);
+      }
+    }
+    if (lines.length > 0) sections.push(lines.join("\n"));
   }
 
   // (D) Hỏi cụ thể về một MÔN HỌC (ví dụ: "môn Python học phòng nào, khi nào thi?")

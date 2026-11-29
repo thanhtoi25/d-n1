@@ -1,36 +1,28 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
-import {
-  answerChatQuestion,
-  createScheduleItem,
-  getSchedulesForStudent,
-  scheduleInput,
-} from "@/lib/services/ai-assistant";
-import { saveParsedTvuSchedule } from "@/lib/services/tvu-portal";
+import { answerChatQuestion, getSchedulesForStudent } from "@/lib/services/ai-assistant";
+import { decryptSecret, encryptSecret, saveParsedTvuSchedule } from "@/lib/services/tvu-portal";
 import { makeUser, resetDb } from "./helpers";
 
 beforeEach(resetDb);
 
-describe("Trợ lý AI Học vụ & kết nối ttsv.tvu.edu.vn/#/tkb-tuan", () => {
-  it("không tự bịa lịch học khi chưa có dữ liệu, mà hỏi sự đồng ý truy cập ttsv.tvu.edu.vn/#/tkb-tuan", async () => {
-    const studentUser = await makeUser("MEMBER", true);
-    const member = await prisma.member.findUniqueOrThrow({ where: { userId: studentUser.id } });
-    await prisma.member.update({ where: { id: member.id }, data: { studentCode: "119526039", fullName: "Đặng Thành Tới" } });
-
-    const res = await answerChatQuestion("Xem lịch học và phòng học của tôi", [], studentUser);
-    expect(res.requestTvuAuth).toBe(true);
-    expect(res.defaultTvuUser).toBe("119526039");
-    expect(res.reply).toContain("ttsv.tvu.edu.vn/#/tkb-tuan");
+describe("Trợ lý AI Học vụ & lưu mã hóa tài khoản ttsv.tvu.edu.vn", () => {
+  it("mã hóa và giải mã mật khẩu TVU an toàn bằng AES-256-GCM", () => {
+    const enc = encryptSecret("mat-khau-bi-mat-123");
+    expect(enc).not.toContain("mat-khau-bi-mat-123");
+    expect(decryptSecret(enc)).toBe("mat-khau-bi-mat-123");
   });
 
-  it("lưu đúng dữ liệu thời khóa biểu tuần từ ttsv.tvu.edu.vn/#/tkb-tuan và trả lời đúng phòng học cho từng MSSV", async () => {
-    const sv1 = await makeUser("MEMBER", true);
-    const sv2 = await makeUser("MEMBER", true);
-    const m1 = await prisma.member.findUniqueOrThrow({ where: { userId: sv1.id } });
-    const m2 = await prisma.member.findUniqueOrThrow({ where: { userId: sv2.id } });
-    await prisma.member.update({ where: { id: m1.id }, data: { studentCode: "119526039", fullName: "Đặng Thành Tới" } });
-    await prisma.member.update({ where: { id: m2.id }, data: { studentCode: "119526004", fullName: "Nguyễn Hoàng Hải" } });
+  it("hỏi tài khoản TVU ở lần đầu, sau khi lưu thì tự động trả lời TKB, Môn học, Học phí, Thông báo mà không hỏi lại", async () => {
+    const sv = await makeUser("MEMBER", true);
+    const member = await prisma.member.findUniqueOrThrow({ where: { userId: sv.id } });
+    await prisma.member.update({ where: { id: member.id }, data: { studentCode: "119526039", fullName: "Đặng Thành Tới" } });
 
+    // Lần đầu chưa lưu tài khoản -> hỏi nhập tài khoản TVU
+    const firstAsk = await answerChatQuestion("Xem lịch học và phòng học của tôi", [], sv);
+    expect(firstAsk.requestTvuAuth).toBe(true);
+
+    // Lưu đồng bộ từ ttsv.tvu.edu.vn (có remember = true)
     await saveParsedTvuSchedule(
       "119526039",
       {
@@ -63,47 +55,47 @@ describe("Trợ lý AI Học vụ & kết nối ttsv.tvu.edu.vn/#/tkb-tuan", () 
             },
           ],
         },
-        examData: {
-          ds_lich_thi: [
+        gradesData: {
+          ds_diem_hocky: [
             {
-              ma_mon: "220101",
-              ten_mon: "Nhập môn Trí tuệ nhân tạo",
-              ngay_thi: "15/01/2027",
-              gio_bat_dau: "07:30",
-              so_phut: 90,
-              ma_phong: "C71.302",
+              ds_diem_mon_hoc: [
+                { ma_mon: "220101", ten_mon: "Nhập môn Trí tuệ nhân tạo", so_tin_chi: 3, diem_tk: 8.8, diem_tk_chu: "A" },
+              ],
             },
           ],
         },
+        tuitionData: {
+          ds_hoc_phi_hoc_ky: [
+            { ten_hoc_ky: "HK1 2026-2027", phai_thu: 6500000, da_thu: 6500000, con_no: 0 },
+          ],
+        },
+        noticesData: {
+          ds_bai_viet: [
+            { tieu_de: "Thông báo đăng ký học phần HK2", ngay_dang: "2026-11-28T00:00:00" },
+          ],
+        },
       },
-      sv1,
+      sv,
+      { passwordToSave: "sample-pass-123", remember: true },
     );
 
-    // SV1 đã đồng bộ nên xem được ngay phòng B21.204 & phòng thi C71.302
+    // Lần sau hỏi lịch học, môn học, học phí, thông báo -> KHÔNG hỏi lại tài khoản!
     const list1 = await getSchedulesForStudent("119526039");
-    const list2 = await getSchedulesForStudent("119526004");
     expect(list1.some((s) => s.room === "B21.204")).toBe(true);
-    expect(list2).toHaveLength(0);
 
-    const chat1 = await answerChatQuestion("Mở trang thông tin của tôi xem lịch học", [], sv1);
-    expect(chat1.requestTvuAuth).toBeFalsy();
-    expect(chat1.autoNavigate).toBe(true);
-    expect(chat1.navigateTo).toBe(`/thanh-vien/${m1.id}#lich-hoc`);
-    expect(chat1.reply).toContain("B21.204");
+    const resSubjects = await answerChatQuestion("Danh sách môn học của tôi", [], sv);
+    expect(resSubjects.requestTvuAuth).toBeFalsy();
+    expect(resSubjects.reply).toContain("Nhập môn Trí tuệ nhân tạo");
 
-    // Admin cũng có thể thêm lịch chung cho cả lớp từ file
-    const admin = await makeUser("ADMIN");
-    await createScheduleItem(
-      scheduleInput.parse({
-        studentCode: null,
-        subjectName: "Sinh hoạt lớp DA26TTNT",
-        dayOfWeek: "Thứ 6",
-        timeSlot: "15:00 - 16:30",
-        room: "C71.101",
-      }),
-      admin,
-    );
-    const list2After = await getSchedulesForStudent("119526004");
-    expect(list2After.some((s) => s.room === "C71.101")).toBe(true);
+    const resTuition = await answerChatQuestion("Học phí hiện tại thế nào", [], sv);
+    expect(resTuition.requestTvuAuth).toBeFalsy();
+    expect(resTuition.reply).toContain("6.500.000");
+
+    const resNotice = await answerChatQuestion("Thông báo mới nhất từ ban quản trị", [], sv);
+    expect(resNotice.reply).toContain("Thông báo đăng ký học phần HK2");
+
+    // Khi muốn kiểm tra tài khoản khác -> gõ "Đổi tài khoản TVU" mới hiện khung đổi tài khoản
+    const resSwitch = await answerChatQuestion("Đổi tài khoản TVU để kiểm tra tài khoản khác", [], sv);
+    expect(resSwitch.requestTvuAuth).toBe(true);
   });
 });

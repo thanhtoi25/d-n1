@@ -23,6 +23,7 @@ model User {
   auditLogs       AuditLog[]         @relation("AuditActor")
   member          Member?
   sessions        Session[]
+  tvuAccount      TvuAccount?
 }
 
 model Session {
@@ -245,4 +246,18 @@ model AiKnowledge {
   updatedAt DateTime @updatedAt
 
   @@index([topic, active])
+}
+
+
+model TvuAccount {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  tvuUsername       String
+  encryptedPassword String
+  studentName       String?
+  semesterLabel     String?
+  cachedData        Json?
+  lastSyncedAt      DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

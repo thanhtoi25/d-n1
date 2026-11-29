@@ -1,3 +1,5 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "crypto";
+import type { Prisma } from "@prisma/client";
 import { HttpError } from "@/lib/api";
 import { audit } from "@/lib/audit";
 import type { SessionUser } from "@/lib/auth";
@@ -15,11 +17,29 @@ const COMMON_HEADERS = {
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
 };
 
-export type TvuTietInfo = {
-  tiet?: number;
-  gio_bat_dau?: string;
-  gio_ket_thuc?: string;
-};
+function getEncryptionKey() {
+  const secret = process.env.SESSION_SECRET || "da26ttnt-local-dev-tvu-key-32bytes";
+  return createHash("sha256").update(secret).digest();
+}
+
+export function encryptSecret(plain: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", getEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString("base64")}.${tag.toString("base64")}.${encrypted.toString("base64")}`;
+}
+
+export function decryptSecret(encoded: string): string {
+  const [ivB64, tagB64, dataB64] = encoded.split(".");
+  if (!ivB64 || !tagB64 || !dataB64) throw new Error("Dữ liệu mã hóa không hợp lệ.");
+  const decipher = createDecipheriv("aes-256-gcm", getEncryptionKey(), Buffer.from(ivB64, "base64"));
+  decipher.setAuthTag(Buffer.from(tagB64, "base64"));
+  const decrypted = Buffer.concat([decipher.update(Buffer.from(dataB64, "base64")), decipher.final()]);
+  return decrypted.toString("utf8");
+}
+
+export type TvuTietInfo = { tiet?: number; gio_bat_dau?: string; gio_ket_thuc?: string };
 
 export type TvuTkbItem = {
   ma_mon?: string;
@@ -51,16 +71,43 @@ export type TvuExamItem = {
   hinh_thuc_thi?: string;
 };
 
+export type TvuSubjectSummary = {
+  code: string;
+  name: string;
+  credits: string;
+  score10?: string;
+  score4?: string;
+  letter?: string;
+};
+
+export type TvuTuitionSummary = {
+  semester: string;
+  mustPay: string;
+  paid: string;
+  debt: string;
+};
+
+export type TvuNoticeSummary = {
+  title: string;
+  date?: string;
+  summary?: string;
+};
+
+export type TvuCachedData = {
+  weekInfo?: string;
+  subjects: TvuSubjectSummary[];
+  tuition: TvuTuitionSummary[];
+  schoolNotices: TvuNoticeSummary[];
+};
+
 export type TvuRawPayloads = {
   studentDisplayName?: string;
   semesterLabel?: string;
-  tkbData?: {
-    ds_tiet_trong_ngay?: TvuTietInfo[];
-    ds_tuan_tkb?: TvuWeek[];
-  };
-  examData?: {
-    ds_lich_thi?: TvuExamItem[];
-  };
+  tkbData?: { ds_tiet_trong_ngay?: TvuTietInfo[]; ds_tuan_tkb?: TvuWeek[] };
+  examData?: { ds_lich_thi?: TvuExamItem[] };
+  gradesData?: Record<string, unknown>;
+  tuitionData?: Record<string, unknown>;
+  noticesData?: Record<string, unknown>;
 };
 
 function parseVnDate(dmy?: string): Date | null {
@@ -83,6 +130,59 @@ function thuLabel(thu?: number): string {
   return `Thứ ${thu}`;
 }
 
+function formatMoney(v: unknown): string {
+  if (v === null || v === undefined || v === "") return "0 đ";
+  const n = Number(String(v).replace(/[^0-9.-]/g, ""));
+  if (!Number.isFinite(n)) return String(v);
+  return `${n.toLocaleString("vi-VN")} đ`;
+}
+
+function extractSubjects(gradesData?: Record<string, unknown>): TvuSubjectSummary[] {
+  const list: TvuSubjectSummary[] = [];
+  const semesters = (gradesData?.ds_diem_hocky as Record<string, unknown>[] | undefined) ?? [];
+  for (const hk of semesters) {
+    const mons = (hk.ds_diem_mon_hoc as Record<string, unknown>[] | undefined) ?? [];
+    for (const m of mons) {
+      const name = String(m.ten_mon ?? m.ten_mon_eg ?? "").trim();
+      if (!name) continue;
+      list.push({
+        code: String(m.ma_mon ?? ""),
+        name: sanitizeText(name),
+        credits: String(m.so_tin_chi ?? ""),
+        score10: m.diem_tk !== undefined && m.diem_tk !== null ? String(m.diem_tk) : undefined,
+        score4: m.diem_tk_so !== undefined && m.diem_tk_so !== null ? String(m.diem_tk_so) : undefined,
+        letter: m.diem_tk_chu ? String(m.diem_tk_chu) : undefined,
+      });
+    }
+  }
+  return list.slice(0, 60);
+}
+
+function extractTuition(tuitionData?: Record<string, unknown>): TvuTuitionSummary[] {
+  const rows =
+    (tuitionData?.ds_hoc_phi_hoc_ky as Record<string, unknown>[] | undefined) ??
+    (tuitionData?.ds_phai_thu as Record<string, unknown>[] | undefined) ??
+    [];
+  return rows.slice(0, 12).map((r) => ({
+    semester: sanitizeText(String(r.ten_hoc_ky ?? r.hoc_ky ?? "Học kỳ")),
+    mustPay: formatMoney(r.phai_thu ?? r.hoc_phi ?? 0),
+    paid: formatMoney(r.da_thu ?? r.mien_giam ?? 0),
+    debt: formatMoney(r.con_no ?? 0),
+  }));
+}
+
+function extractNotices(noticesData?: Record<string, unknown>): TvuNoticeSummary[] {
+  const rows =
+    (noticesData?.ds_bai_viet as Record<string, unknown>[] | undefined) ??
+    (noticesData?.ds_thong_bao as Record<string, unknown>[] | undefined) ??
+    [];
+  return rows.slice(0, 10).map((r) => ({
+    title: sanitizeText(String(r.tieu_de ?? r.ten_thong_bao ?? "Thông báo nhà trường")),
+    date: r.ngay_dang ? formatIsoDate(String(r.ngay_dang)) : undefined,
+    summary: r.tom_tat ? sanitizeText(String(r.tom_tat)).slice(0, 200) : undefined,
+  }));
+}
+
 async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = 12_000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -93,10 +193,25 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = 12_0
   }
 }
 
+export async function getSavedTvuAccountStatus(userId: string) {
+  const acc = await prisma.tvuAccount.findUnique({
+    where: { userId },
+    select: { tvuUsername: true, studentName: true, semesterLabel: true, lastSyncedAt: true },
+  });
+  if (!acc) return { linked: false as const };
+  return { linked: true as const, ...acc };
+}
+
+export async function deleteSavedTvuAccount(userId: string) {
+  await prisma.tvuAccount.deleteMany({ where: { userId } });
+  return { deleted: true };
+}
+
 export async function saveParsedTvuSchedule(
   rawUsername: string,
   payload: TvuRawPayloads,
   actor: SessionUser,
+  options?: { passwordToSave?: string; remember?: boolean },
 ) {
   const username = normalizeStudentCode(rawUsername.trim()) ?? rawUsername.trim();
   const semesterLabel = payload.semesterLabel || "Học kỳ hiện tại";
@@ -185,16 +300,47 @@ export async function saveParsedTvuSchedule(
     }
   }
 
+  const cachedData: TvuCachedData = {
+    weekInfo,
+    subjects: extractSubjects(payload.gradesData),
+    tuition: extractTuition(payload.tuitionData),
+    schoolNotices: extractNotices(payload.noticesData),
+  };
+
+  const matchedMember = await prisma.member.findUnique({
+    where: { studentCode: username },
+    select: { id: true, fullName: true },
+  });
+  const studentName = matchedMember?.fullName || payload.studentDisplayName || username;
+
   await prisma.$transaction(async (tx) => {
     await tx.classSchedule.deleteMany({ where: { studentCode: username } });
     if (scheduleRows.length > 0) {
       await tx.classSchedule.createMany({ data: scheduleRows });
     }
-  });
-
-  const matchedMember = await prisma.member.findUnique({
-    where: { studentCode: username },
-    select: { id: true, fullName: true },
+    if (options?.remember !== false && options?.passwordToSave) {
+      const encryptedPassword = encryptSecret(options.passwordToSave);
+      await tx.tvuAccount.upsert({
+        where: { userId: actor.id },
+        update: {
+          tvuUsername: username,
+          encryptedPassword,
+          studentName,
+          semesterLabel,
+          cachedData: cachedData as unknown as Prisma.InputJsonValue,
+          lastSyncedAt: new Date(),
+        },
+        create: {
+          userId: actor.id,
+          tvuUsername: username,
+          encryptedPassword,
+          studentName,
+          semesterLabel,
+          cachedData: cachedData as unknown as Prisma.InputJsonValue,
+          lastSyncedAt: new Date(),
+        },
+      });
+    }
   });
 
   await audit(actor.id, "TVU_SCHEDULE_SYNC", "ClassSchedule", matchedMember?.id, {
@@ -202,27 +348,43 @@ export async function saveParsedTvuSchedule(
     semester: semesterLabel,
     weekInfo,
     importedCount: scheduleRows.length,
+    savedAccount: Boolean(options?.remember !== false && options?.passwordToSave),
   });
 
   return {
     studentCode: username,
-    studentName: matchedMember?.fullName || payload.studentDisplayName || username,
+    studentName,
     memberId: matchedMember?.id ?? null,
     semester: semesterLabel,
     weekInfo,
     count: scheduleRows.length,
     items: scheduleRows,
+    cachedData,
+    saved: Boolean(options?.remember !== false && options?.passwordToSave),
   };
 }
 
 /**
- * Đăng nhập một lần vào https://ttsv.tvu.edu.vn để đọc trang /#/tkb-tuan và lịch thi.
- * Không lưu mật khẩu hay token của sinh viên.
+ * Tự động dùng tài khoản TVU đã lưu mã hóa của sinh viên để làm mới dữ liệu (không hỏi lại mật khẩu).
+ */
+export async function syncUsingSavedTvuAccount(actor: SessionUser) {
+  const saved = await prisma.tvuAccount.findUnique({ where: { userId: actor.id } });
+  if (!saved) {
+    throw new HttpError(404, "Chưa có tài khoản ttsv.tvu.edu.vn được lưu.");
+  }
+  const password = decryptSecret(saved.encryptedPassword);
+  return syncScheduleFromTvuPortal(saved.tvuUsername, password, actor, true);
+}
+
+/**
+ * Đăng nhập vào https://ttsv.tvu.edu.vn và tự động lấy đủ 5 nhóm dữ liệu:
+ * Thời khóa biểu tuần (/#/tkb-tuan), Lịch thi, Danh sách môn học/Điểm, Học phí & Thông báo nhà trường.
  */
 export async function syncScheduleFromTvuPortal(
   rawUsername: string,
   rawPassword: string,
   actor: SessionUser,
+  remember = true,
 ) {
   const username = normalizeStudentCode(rawUsername.trim()) ?? rawUsername.trim();
   if (!username || !rawPassword) {
@@ -293,7 +455,7 @@ export async function syncScheduleFromTvuPortal(
     if (networkError) {
       throw new HttpError(
         504,
-        "Máy chủ https://ttsv.tvu.edu.vn hiện không phản hồi kết nối từ đám mây (cổng trường có thể chỉ mở cho mạng nội địa Việt Nam hoặc đang bảo trì). Bạn hãy thử khi chạy trên máy cá nhân mạng Việt Nam hoặc tải file Excel TKB lên mục Quản trị.",
+        "Máy chủ https://ttsv.tvu.edu.vn hiện không phản hồi kết nối từ đám mây (cổng trường có thể chỉ mở cho mạng nội địa Việt Nam hoặc đang bảo trì). Bạn hãy thử khi chạy trên máy cá nhân mạng Việt Nam.",
       );
     }
     throw new HttpError(401, "Không thể đăng nhập vào ttsv.tvu.edu.vn. Vui lòng kiểm tra lại MSSV và mật khẩu.");
@@ -336,16 +498,14 @@ export async function syncScheduleFromTvuPortal(
     throw new HttpError(422, "Đã đăng nhập vào ttsv.tvu.edu.vn nhưng chưa tìm thấy học kỳ thời khóa biểu.");
   }
 
-  const [tkbRes, examRes] = await Promise.all([
+  // Lấy đồng thời 5 nhóm dữ liệu từ ttsv.tvu.edu.vn: TKB tuần, Lịch thi, Môn học/Điểm, Học phí & Thông báo
+  const [tkbRes, examRes, gradesRes, tuitionRes, noticesRes] = await Promise.all([
     fetchWithTimeout(`${activeBase}/sch/w-locdstkbtuanusertheohocky`, {
       method: "POST",
       headers: authHeaders,
       body: JSON.stringify({
         filter: { hoc_ky: currentHocKy, ten_hoc_ky: "" },
-        additional: {
-          paging: { limit: 100, page: 1 },
-          ordering: [{ name: null, order_type: null }],
-        },
+        additional: { paging: { limit: 100, page: 1 }, ordering: [{ name: null, order_type: null }] },
       }),
     }),
     fetchWithTimeout(`${activeBase}/epm/w-locdslichthisvtheohocky`, {
@@ -353,25 +513,52 @@ export async function syncScheduleFromTvuPortal(
       headers: authHeaders,
       body: JSON.stringify({
         filter: { hoc_ky: currentHocKy },
-        additional: {
-          paging: { limit: 100, page: 1 },
-          ordering: [{ name: null, order_type: null }],
-        },
+        additional: { paging: { limit: 100, page: 1 }, ordering: [{ name: null, order_type: null }] },
+      }),
+    }).catch(() => null),
+    fetchWithTimeout(`${activeBase}/srm/w-locdsdiemsinhvien`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        filter: { hien_thi_mon_theo_hkdk: false },
+        additional: { paging: { limit: 200, page: 1 }, ordering: [{ name: null, order_type: null }] },
+      }),
+    }).catch(() => null),
+    fetchWithTimeout(`${activeBase}/rms/w-locdstonghophocphisv`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({}),
+    }).catch(() => null),
+    fetchWithTimeout(`${activeBase}/web/w-locdsthongbao`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        filter: { id: null, is_hien_thi: true },
+        additional: { paging: { limit: 10, page: 1 }, ordering: [{ name: "ngay_dang", order_type: 1 }] },
       }),
     }).catch(() => null),
   ]);
 
-  const tkbJson = (await tkbRes.json().catch(() => ({}))) as { data?: TvuRawPayloads["tkbData"] };
-  const examJson = (await examRes?.json().catch(() => ({}))) as { data?: TvuRawPayloads["examData"] };
+  const [tkbJson, examJson, gradesJson, tuitionJson, noticesJson] = await Promise.all([
+    tkbRes.json().catch(() => ({})) as Promise<{ data?: TvuRawPayloads["tkbData"] }>,
+    examRes?.json().catch(() => ({})) as Promise<{ data?: TvuRawPayloads["examData"] } | undefined>,
+    gradesRes?.json().catch(() => ({})) as Promise<{ data?: Record<string, unknown> } | undefined>,
+    tuitionRes?.json().catch(() => ({})) as Promise<{ data?: Record<string, unknown> } | undefined>,
+    noticesRes?.json().catch(() => ({})) as Promise<{ data?: Record<string, unknown> } | undefined>,
+  ]);
 
   return saveParsedTvuSchedule(
     username,
     {
       studentDisplayName,
       semesterLabel,
-      tkbData: tkbJson.data,
-      examData: examJson.data,
+      tkbData: tkbJson?.data,
+      examData: examJson?.data,
+      gradesData: gradesJson?.data,
+      tuitionData: tuitionJson?.data,
+      noticesData: noticesJson?.data,
     },
     actor,
+    { passwordToSave: rawPassword, remember },
   );
 }
