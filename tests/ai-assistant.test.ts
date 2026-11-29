@@ -67,6 +67,7 @@ describe("Trợ lý AI Học vụ & lưu mã hóa tài khoản ttsv.tvu.edu.vn",
         tuitionData: {
           ds_hoc_phi_hoc_ky: [
             { ten_hoc_ky: "HK1 2026-2027", phai_thu: 6500000, da_thu: 6500000, con_no: 0 },
+            { ten_hoc_ky: "HK2 2026-2027", phai_thu: 7000000, da_thu: 4500000, con_no: 2500000 },
           ],
         },
         noticesData: {
@@ -87,9 +88,10 @@ describe("Trợ lý AI Học vụ & lưu mã hóa tài khoản ttsv.tvu.edu.vn",
     expect(resSubjects.requestTvuAuth).toBeFalsy();
     expect(resSubjects.reply).toContain("Nhập môn Trí tuệ nhân tạo");
 
-    const resTuition = await answerChatQuestion("Học phí hiện tại thế nào", [], sv);
+    const resTuition = await answerChatQuestion("Còn thiếu tiền trường bao nhiêu vậy", [], sv);
     expect(resTuition.requestTvuAuth).toBeFalsy();
-    expect(resTuition.reply).toContain("6.500.000");
+    expect(resTuition.reply).toContain("2.500.000");
+    expect(resTuition.reply).not.toContain("6.500.000");
 
     const resNotice = await answerChatQuestion("Thông báo mới nhất từ ban quản trị", [], sv);
     expect(resNotice.reply).toContain("Thông báo đăng ký học phần HK2");

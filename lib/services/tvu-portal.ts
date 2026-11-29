@@ -97,6 +97,8 @@ export type TvuCachedData = {
   weekInfo?: string;
   subjects: TvuSubjectSummary[];
   tuition: TvuTuitionSummary[];
+  totalDebt?: number;
+  totalDebtFormatted?: string;
   schoolNotices: TvuNoticeSummary[];
 };
 
@@ -130,10 +132,15 @@ function thuLabel(thu?: number): string {
   return `Thứ ${thu}`;
 }
 
+function parseMoneyNumber(v: unknown): number {
+  if (v === null || v === undefined || v === "") return 0;
+  const n = Number(String(v).replace(/[^0-9.-]/g, ""));
+  return Number.isFinite(n) ? n : 0;
+}
+
 function formatMoney(v: unknown): string {
   if (v === null || v === undefined || v === "") return "0 đ";
-  const n = Number(String(v).replace(/[^0-9.-]/g, ""));
-  if (!Number.isFinite(n)) return String(v);
+  const n = parseMoneyNumber(v);
   return `${n.toLocaleString("vi-VN")} đ`;
 }
 
@@ -300,10 +307,19 @@ export async function saveParsedTvuSchedule(
     }
   }
 
+  const tuitionList = extractTuition(payload.tuitionData);
+  const rawTuitionRows =
+    (payload.tuitionData?.ds_hoc_phi_hoc_ky as Record<string, unknown>[] | undefined) ??
+    (payload.tuitionData?.ds_phai_thu as Record<string, unknown>[] | undefined) ??
+    [];
+  const totalDebt = rawTuitionRows.reduce((sum, r) => sum + Math.max(0, parseMoneyNumber(r.con_no ?? 0)), 0);
+
   const cachedData: TvuCachedData = {
     weekInfo,
     subjects: extractSubjects(payload.gradesData),
-    tuition: extractTuition(payload.tuitionData),
+    tuition: tuitionList,
+    totalDebt,
+    totalDebtFormatted: formatMoney(totalDebt),
     schoolNotices: extractNotices(payload.noticesData),
   };
 

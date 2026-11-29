@@ -313,13 +313,99 @@ export type ChatMessage = { role: "user" | "assistant"; content: string };
 
 export type ChatResponse = {
   reply: string;
-  mode: "gemini" | "database-rag";
+  mode: "gemini" | "llm-agent" | "database-rag";
   navigateTo?: string;
   actionLabel?: string;
   autoNavigate?: boolean;
   requestTvuAuth?: boolean;
   defaultTvuUser?: string;
 };
+
+/** Gọi AI Agent xử lý ngôn ngữ tự nhiên (hỗ trợ Gemini, Groq Llama 3.3, Vercel AI Gateway hoặc OpenAI). */
+async function callNaturalLanguageAgent(
+  systemContext: string,
+  history: ChatMessage[],
+  question: string,
+): Promise<{ text: string; mode: "gemini" | "llm-agent" } | null> {
+  // 1. Google Gemini 2.5 Flash (Miễn phí qua GEMINI_API_KEY)
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (geminiKey) {
+    try {
+      const contents = [
+        ...history.slice(-6).map((m) => ({
+          role: m.role === "assistant" ? "model" : "user",
+          parts: [{ text: m.content }],
+        })),
+        { role: "user", parts: [{ text: question }] },
+      ];
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemContext }] },
+            contents,
+            generationConfig: { temperature: 0.25, maxOutputTokens: 900 },
+          }),
+        },
+      );
+      if (res.ok) {
+        const json = await res.json();
+        const text = json?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("").trim();
+        if (text) return { text, mode: "gemini" };
+      }
+    } catch {
+      // Thử provider tiếp theo hoặc fallback nội bộ
+    }
+  }
+
+  // 2. Groq (Llama 3.3 70B miễn phí) / Vercel AI Gateway / OpenAI-compatible
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  const gatewayKey = process.env.AI_GATEWAY_API_KEY?.trim();
+  const openaiKey = process.env.OPENAI_API_KEY?.trim();
+
+  const endpoint = groqKey
+    ? "https://api.groq.com/openai/v1/chat/completions"
+    : gatewayKey
+      ? "https://ai-gateway.vercel.sh/v1/chat/completions"
+      : openaiKey
+        ? "https://api.openai.com/v1/chat/completions"
+        : null;
+  const apiKey = groqKey || gatewayKey || openaiKey;
+  const model = groqKey
+    ? "llama-3.3-70b-versatile"
+    : gatewayKey
+      ? "google/gemini-2.5-flash"
+      : "gpt-4o-mini";
+
+  if (endpoint && apiKey) {
+    try {
+      const messages = [
+        { role: "system", content: systemContext },
+        ...history.slice(-6).map((m) => ({ role: m.role, content: m.content })),
+        { role: "user", content: question },
+      ];
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({ model, messages, temperature: 0.25, max_tokens: 900 }),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const text = json?.choices?.[0]?.message?.content?.trim();
+        if (text) return { text, mode: "llm-agent" };
+      }
+    } catch {
+      // Fallback sang bộ xử lý nội bộ
+    }
+  }
+
+  return null;
+}
 
 function scoreMatch(text: string, queryWords: string[]) {
   const norm = removeVietnameseTones(text);
@@ -449,9 +535,28 @@ export async function answerChatQuestion(
       "dang nhap tvu",
     ]);
 
-  const askTuition = hasAny(["hoc phi", "cong no", "dong tien", "no hoc phi", "mien giam"]);
-  const askSubjectList = hasAny(["danh sach mon", "cac mon hoc", "mon hoc nao", "chuong trinh dao tao", "ctdt"]);
-  const askSchoolNotice = hasAny(["thong bao", "ban quan tri", "nha truong", "tin moi", "da ghim"]);
+  const askTuition = hasAny([
+    "hoc phi",
+    "cong no",
+    "dong tien",
+    "no hoc phi",
+    "con no",
+    "thieu tien",
+    "no tien",
+    "tien hoc",
+    "tien truong",
+    "mien giam",
+  ]);
+  const askSubjectList = hasAny([
+    "danh sach mon",
+    "cac mon hoc",
+    "mon hoc nao",
+    "may mon",
+    "hoc nhung mon",
+    "chuong trinh dao tao",
+    "ctdt",
+  ]);
+  const askSchoolNotice = hasAny(["thong bao", "ban quan tri", "nha truong", "tin moi", "co gi moi", "da ghim"]);
 
   // Kiểm tra lọc theo Thứ cụ thể (Thứ 2 .. Thứ 7)
   const dayFilters: { keys: string[]; match: string; label: string }[] = [
@@ -519,81 +624,60 @@ export async function answerChatQuestion(
     };
   }
 
-  // 1. Nếu có cấu hình GEMINI_API_KEY thì kết hợp Gemini 2.5 Flash + toàn bộ dữ liệu lịch học / phòng học / hồ sơ SV
-  const geminiKey = process.env.GEMINI_API_KEY?.trim();
-  if (geminiKey) {
-    try {
-      const targetSummary = targetStudent ? summarize(targetStudent.grades) : null;
-      const systemContext = [
-        `Bạn là Trợ lý Học vụ AI của lớp DA26TTNT (Ngành Trí tuệ Nhân tạo).`,
-        `Người đang chat: ${viewer.displayName} (${viewer.email}).`,
-        targetStudent
-          ? `Sinh viên đang được tra cứu hồ sơ: ${targetStudent.fullName} (MSSV: ${targetStudent.studentCode ?? "—"}, đường dẫn hồ sơ: /thanh-vien/${targetStudent.id}#lich-hoc).`
-          : `Người chat hiện chưa gắn MSSV cụ thể, áp dụng lịch học chung của lớp DA26TTNT.`,
-        `Nguyên tắc: Trả lời ngắn gọn, rõ ràng bằng tiếng Việt dựa đúng vào dữ liệu Quản trị viên đã cung cấp dưới đây (tuyệt đối không tự bịa phòng học hay ngày thi).`,
-        ``,
-        `=== LỊCH HỌC, PHÒNG HỌC & LỊCH THI ÁP DỤNG ===`,
-        ...targetSchedules.map(
-          (s) =>
-            `- ${s.dayOfWeek} | ${s.timeSlot} | Môn: ${s.subjectName}${s.subjectCode ? ` (${s.subjectCode})` : ""} | PHÒNG HỌC: ${s.room}${s.lecturer ? ` | GV: ${s.lecturer}` : ""}${s.examDate ? ` | LỊCH THI: ${s.examDate} (${s.examTime ?? ""}) tại Phòng thi ${s.examRoom ?? s.room}` : ""}${s.note ? ` | Ghi chú: ${s.note}` : ""}`,
-        ),
-        ``,
-        `=== TÀI LIỆU HƯỚNG DẪN & QUY CHẾ DO ADMIN CUNG CẤP ===`,
-        ...knowledge.map((k) => `[${TOPIC_LABEL[k.topic]}] ${k.title}:\n${k.content}`),
-        ``,
-        `=== THÔNG BÁO ĐANG PHÁT HÀNH ===`,
-        ...announcements.map(
-          (a) =>
-            `- [${a.category}] ${a.title}${a.deadline ? ` (Hạn: ${formatDate(a.deadline)})` : ""} — Link: /thong-bao/${a.id}`,
-        ),
-        ``,
-        `=== CỐ VẤN HỌC TẬP & BAN CÁN SỰ ===`,
-        advisor
-          ? `CVHT: ${advisor.fullName ?? "—"}, Email: ${advisor.publicEmail ?? "—"}, Lịch tiếp SV: ${advisor.officeHours ?? "—"}`
-          : "",
-        ...positions.map((p) => `- ${p.title}: ${p.member.fullName} (${p.member.studentCode ?? ""})`),
-        targetStudent
-          ? `=== ĐIỂM SỐ CỦA ${targetStudent.fullName} ===\nChuyên cần: ${targetStudent.attendanceScore ?? "—"}/10, Khen thưởng: ${targetStudent.rewardScore ?? "—"}/10, GPA hệ 10: ${targetSummary?.gpa10 ?? "—"}, GPA hệ 4: ${targetSummary?.gpa4 ?? "—"}, Xếp loại: ${targetSummary?.rank ?? "—"}.`
-          : "",
-      ].join("\n");
+  // 1. Gọi AI Agent xử lý ngôn ngữ tự nhiên (Gemini / Groq / Vercel AI Gateway / OpenAI) kèm toàn bộ dữ liệu thật
+  const totalDebtText =
+    tvuCache?.totalDebtFormatted ??
+    (tvuCache?.tuition?.length
+      ? `${tvuCache.tuition
+          .reduce((s, t) => s + Math.max(0, Number(String(t.debt).replace(/[^0-9.-]/g, "")) || 0), 0)
+          .toLocaleString("vi-VN")} đ`
+      : "Chưa có dữ liệu");
 
-      const contents = [
-        ...history.slice(-6).map((m) => ({
-          role: m.role === "assistant" ? "model" : "user",
-          parts: [{ text: m.content }],
-        })),
-        { role: "user", parts: [{ text: question }] },
-      ];
+  const targetSummary = targetStudent ? summarize(targetStudent.grades) : null;
+  const systemContext = [
+    `Bạn là Trợ lý Học vụ AI thông minh của lớp DA26TTNT (Ngành Trí tuệ Nhân tạo).`,
+    `Người đang trò chuyện: ${viewer.displayName} (${viewer.email}).`,
+    targetStudent
+      ? `Sinh viên đang tra cứu: ${targetStudent.fullName} (MSSV: ${targetStudent.studentCode ?? "—"}, hồ sơ: /thanh-vien/${targetStudent.id}#lich-hoc).`
+      : `Chưa gắn MSSV cụ thể.`,
+    `Nguyên tắc trả lời:`,
+    `- Hiểu ngôn ngữ tự nhiên, câu hỏi đời thường của sinh viên Việt Nam và trả lời thân thiện, ngắn gọn, chính xác theo dữ liệu dưới đây (không bịa số liệu).`,
+    `- QUAN TRỌNG VỀ HỌC PHÍ: Khi sinh viên hỏi về học phí / công nợ / tiền còn thiếu, CHỈ ghi rõ con số cuối cùng là **Tổng học phí còn nợ** (không liệt kê dài dòng các khoản cũ).`,
+    ``,
+    `=== LỊCH HỌC, PHÒNG HỌC & LỊCH THI ===`,
+    ...targetSchedules.map(
+      (s) =>
+        `- ${s.dayOfWeek} | ${s.timeSlot} | ${s.subjectName} | Phòng: ${s.room}${s.lecturer ? ` | GV: ${s.lecturer}` : ""}${s.examDate ? ` | Thi: ${s.examDate} (${s.examTime ?? ""}) phòng ${s.examRoom ?? s.room}` : ""}`,
+    ),
+    ``,
+    `=== TỔNG HỌC PHÍ CÒN NỢ ===`,
+    `Tổng học phí còn nợ hiện tại: ${totalDebtText}`,
+    ``,
+    `=== DANH SÁCH MÔN HỌC TVU (${tvuCache?.subjects?.length ?? 0} môn) ===`,
+    ...(tvuCache?.subjects ?? []).slice(0, 20).map((m) => `- ${m.name} (${m.code}, ${m.credits} TC)${m.score10 ? `: ${m.score10}` : ""}`),
+    ``,
+    `=== THÔNG BÁO MỚI NHẤT TỪ BAN QUẢN TRỊ LỚP & NHÀ TRƯỜNG ===`,
+    ...announcements.slice(0, 8).map((a) => `- [${a.category}] ${a.title} (/thong-bao/${a.id})`),
+    ...(tvuCache?.schoolNotices ?? []).slice(0, 6).map((n) => `- [TVU] ${n.title}${n.date ? ` (${n.date})` : ""}`),
+    ``,
+    `=== CỐ VẤN HỌC TẬP, BAN CÁN SỰ & ĐIỂM ===`,
+    advisor ? `CVHT: ${advisor.fullName ?? "—"}, Email: ${advisor.publicEmail ?? "—"}, Giờ tiếp SV: ${advisor.officeHours ?? "—"}` : "",
+    ...positions.map((p) => `- ${p.title}: ${p.member.fullName}`),
+    targetStudent
+      ? `Điểm cá nhân: Chuyên cần ${targetStudent.attendanceScore ?? "—"}/10, Khen thưởng ${targetStudent.rewardScore ?? "—"}/10, GPA10: ${targetSummary?.gpa10 ?? "—"}, GPA4: ${targetSummary?.gpa4 ?? "—"}, Xếp loại: ${targetSummary?.rank ?? "—"}.`
+      : "",
+    ...knowledge.map((k) => `[${TOPIC_LABEL[k.topic]}] ${k.title}: ${k.content}`),
+  ].join("\n");
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemContext }] },
-            contents,
-            generationConfig: { temperature: 0.25, maxOutputTokens: 900 },
-          }),
-        },
-      );
-
-      if (res.ok) {
-        const json = await res.json();
-        const text = json?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("").trim();
-        if (text) {
-          return {
-            reply: text,
-            mode: "gemini",
-            navigateTo: targetProfileLink,
-            actionLabel: targetActionLabel,
-            autoNavigate: wantsAutoNavigate && !!targetProfileLink,
-          };
-        }
-      }
-    } catch {
-      // Chuyển sang bộ suy luận trực tiếp từ CSDL nội bộ
-    }
+  const llmReply = await callNaturalLanguageAgent(systemContext, history, question);
+  if (llmReply) {
+    return {
+      reply: llmReply.text,
+      mode: llmReply.mode,
+      navigateTo: targetProfileLink,
+      actionLabel: targetActionLabel,
+      autoNavigate: wantsAutoNavigate && !!targetProfileLink,
+    };
   }
 
   // 2. Bộ máy Tư vấn Học vụ thông minh đọc trực tiếp từ File dữ liệu Admin & Hồ sơ sinh viên
@@ -703,20 +787,20 @@ export async function answerChatQuestion(
     sections.push(lines.join("\n"));
   }
 
-  // (C2) Hỏi về HỌC PHÍ & CÔNG NỢ từ ttsv.tvu.edu.vn
+  // (C2) Hỏi về HỌC PHÍ & CÔNG NỢ từ ttsv.tvu.edu.vn — CHỈ ghi con số cuối cùng còn nợ (Tổng nợ)
   if (askTuition) {
     const tuition = tvuCache?.tuition ?? [];
-    if (tuition.length > 0) {
-      const lines = [
-        `💰 **Thông tin Học phí & Công nợ (${savedTvu?.studentName ?? savedTvu?.tvuUsername ?? "Sinh viên"}):**`,
-        ...tuition.slice(0, 6).map(
-          (t) => `• **${t.semester}:** Phải thu **${t.mustPay}** | Đã đóng **${t.paid}** | Còn nợ: **${t.debt}**`,
-        ),
-      ];
-      sections.push(lines.join("\n"));
+    if (tuition.length > 0 || tvuCache?.totalDebt !== undefined) {
+      const debtNum =
+        tvuCache?.totalDebt ??
+        tuition.reduce((sum, t) => sum + Math.max(0, Number(String(t.debt).replace(/[^0-9.-]/g, "")) || 0), 0);
+      const debtLabel = `${debtNum.toLocaleString("vi-VN")} đ`;
+      sections.push(
+        `💰 **Tổng học phí còn nợ (${savedTvu?.studentName ?? savedTvu?.tvuUsername ?? "Sinh viên"}):** **${debtLabel}**${debtNum === 0 ? " *(Đã hoàn thành, không còn nợ học phí)*" : ""}`,
+      );
     } else {
       sections.push(
-        `💰 Hiện chưa có bảng học phí trong lần đồng bộ gần nhất của tài khoản **${savedTvu?.tvuUsername ?? ""}**. Bạn có thể bấm nút **🔄 Làm mới TVU** ở thanh trên cùng của Chatbox để cập nhật lại.`,
+        `💰 Hiện chưa có dữ liệu học phí của tài khoản **${savedTvu?.tvuUsername ?? ""}**. Bạn có thể bấm nút **🔄 Làm mới** trên thanh trạng thái TVU để cập nhật lại.`,
       );
     }
   }
@@ -819,8 +903,8 @@ export async function answerChatQuestion(
     if (positions.length > 0) {
       sections.push(
         `🛡️ **Ban cán sự lớp DA26TTNT:**\n` +
-          positions.map((p) => `• **${p.title}:** **${p.member.fullName}** (MSSV: ${p.member.studentCode ?? "—"})`).join("\n") +
-          `\n👉 Xem tại: /ban-can-su`,
+        positions.map((p) => `• **${p.title}:** **${p.member.fullName}** (MSSV: ${p.member.studentCode ?? "—"})`).join("\n") +
+        `\n👉 Xem tại: /ban-can-su`,
       );
     }
   }
