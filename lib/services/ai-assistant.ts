@@ -337,9 +337,10 @@ async function callNaturalLanguageAgent(
     }
   };
 
-  // 1. Google Gemini (Miễn phí qua GEMINI_API_KEY — dùng gemini-3.8-flash)
+  // 1. Google Gemini (Miễn phí qua GEMINI_API_KEY — ưu tiên gemini-flash-lite-latest siêu nhanh ~1s, dự phòng gemini-3-flash-preview)
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   if (geminiKey) {
+    const geminiModels = ["gemini-flash-lite-latest", "gemini-3-flash-preview"];
     const contents = [
       ...history.slice(-6).map((m) => ({
         role: m.role === "assistant" ? "model" : "user",
@@ -347,27 +348,29 @@ async function callNaturalLanguageAgent(
       })),
       { role: "user", parts: [{ text: question }] },
     ];
-    try {
-      const res = await fetchWithTimeout(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemContext }] },
-            contents,
-            generationConfig: { temperature: 0.25, maxOutputTokens: 700 },
-          }),
-        },
-        6_000,
-      );
-      if (res.ok) {
-        const json = await res.json();
-        const text = json?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("").trim();
-        if (text) return { text, mode: "gemini" };
+    for (const modelName of geminiModels) {
+      try {
+        const res = await fetchWithTimeout(
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemContext }] },
+              contents,
+              generationConfig: { temperature: 0.35, maxOutputTokens: 700 },
+            }),
+          },
+          4_500,
+        );
+        if (res.ok) {
+          const json = await res.json();
+          const text = json?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("").trim();
+          if (text) return { text, mode: "gemini" };
+        }
+      } catch {
+        // Thử model dự phòng tiếp theo
       }
-    } catch {
-      // Hết 6s hoặc Gemini quá tải (503) -> lập tức chuyển sang bộ xử lý CSDL nội bộ
     }
   }
 
