@@ -327,36 +327,39 @@ async function callNaturalLanguageAgent(
   history: ChatMessage[],
   question: string,
 ): Promise<{ text: string; mode: "gemini" | "llm-agent" } | null> {
-  // 1. Google Gemini 2.5 Flash (Miễn phí qua GEMINI_API_KEY)
+  // 1. Google Gemini (Miễn phí qua GEMINI_API_KEY — ưu tiên gemini-3.8-flash)
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   if (geminiKey) {
-    try {
-      const contents = [
-        ...history.slice(-6).map((m) => ({
-          role: m.role === "assistant" ? "model" : "user",
-          parts: [{ text: m.content }],
-        })),
-        { role: "user", parts: [{ text: question }] },
-      ];
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemContext }] },
-            contents,
-            generationConfig: { temperature: 0.25, maxOutputTokens: 900 },
-          }),
-        },
-      );
-      if (res.ok) {
-        const json = await res.json();
-        const text = json?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("").trim();
-        if (text) return { text, mode: "gemini" };
+    const geminiModels = ["gemini-3.8-flash", "gemini-2.5-flash"];
+    const contents = [
+      ...history.slice(-6).map((m) => ({
+        role: m.role === "assistant" ? "model" : "user",
+        parts: [{ text: m.content }],
+      })),
+      { role: "user", parts: [{ text: question }] },
+    ];
+    for (const modelName of geminiModels) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemContext }] },
+              contents,
+              generationConfig: { temperature: 0.25, maxOutputTokens: 900 },
+            }),
+          },
+        );
+        if (res.ok) {
+          const json = await res.json();
+          const text = json?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("").trim();
+          if (text) return { text, mode: "gemini" };
+        }
+      } catch {
+        // Thử model dự phòng tiếp theo
       }
-    } catch {
-      // Thử provider tiếp theo hoặc fallback nội bộ
     }
   }
 
