@@ -402,7 +402,7 @@ export function AiChatbox({ userName }: { userName: string }) {
   const welcomeMessage: UiMessage = {
     id: "welcome",
     role: "assistant",
-    content: `Xin chào **${userName}**! 👋 Mình là **Trợ lý Học vụ AI lớp DA26TTNT**.\n\nMình có thể tự động kết nối **https://ttsv.tvu.edu.vn** (chỉ cần nhập tài khoản 1 lần, lưu mã hóa AES-256) để tra cứu **Thời khóa biểu tuần, Phòng học, Lịch thi, Danh sách môn học, Học phí & Thông báo mới nhất từ Ban quản trị**.`,
+    content: `Xin chào **${userName}**! 👋 Mình là **Trợ lý Học vụ AI lớp DA26TTNT**.\n\nMình có thể giúp bạn xem **Thời khóa biểu tuần, Phòng học, Lịch thi, Danh sách môn học, Học phí & Thông báo mới nhất từ Ban quản trị**.`,
   };
 
   const [messages, setMessages] = useState<UiMessage[]>([welcomeMessage]);
@@ -470,10 +470,13 @@ export function AiChatbox({ userName }: { userName: string }) {
     setInput("");
     setBusy(true);
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "content-type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           message: trimmed,
           history: messages
@@ -519,9 +522,10 @@ export function AiChatbox({ userName }: { userName: string }) {
     } catch {
       setMessages((prev) => [
         ...prev,
-        { id: `err-${Date.now()}`, role: "assistant", content: "Không kết nối được máy chủ. Vui lòng kiểm tra kết nối mạng." },
+        { id: `err-${Date.now()}`, role: "assistant", content: "Máy chủ phản hồi chậm. Bạn thử gửi lại câu hỏi nhé!" },
       ]);
     } finally {
+      clearTimeout(timer);
       setBusy(false);
     }
   }
